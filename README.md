@@ -13,6 +13,10 @@ blood pkg add github:MatWunder/bchess@v0.1.0
 
 **Made for Blood 0.0.28. Blood is pre-alpha, so other versions may not work and the API may still change.**
 
+## Documentation
+
+This README is only an overview. The full API reference is at [bchess.bloodpkgs.org](https://bchess.bloodpkgs.org/).
+
 ## Example
 
 ```blood
