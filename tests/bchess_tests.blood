@@ -743,20 +743,32 @@ test "SAN of an illegal move fails" {
     assert (try bchess.Position.initial().to_san(uci("e4e5")?)).is_err()
 }
 
+test "SAN is read only as it is written" {
+    let mate = bchess.Position.from_fen("rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2")?
+    assert mate.from_san("Qh4#")? == uci("d8h4")?
+    for text in ["", "Qh4", "Qh4+", "Qdh4#", "qh4#", "Qh4# ", "Qh4#!", "d8h4", "Qh5", "é"] {
+        assert (try mate.from_san(text)).is_err()
+    }
+    let castling = bchess.Position.from_fen("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1")?
+    assert castling.from_san("O-O")? == uci("e1g1")?
+    for text in ["0-0", "o-o", "Kg1"] { assert (try castling.from_san(text)).is_err() }
+    let promotion = bchess.Position.from_fen("3n3k/4P3/8/8/8/8/8/K7 w - - 0 1")?
+    assert promotion.from_san("exd8=B")? == uci("e7d8b")?
+    for text in ["e8", "e8Q+", "e8=Q", "ed8=B"] { assert (try promotion.from_san(text)).is_err() }
+    let ambiguous = bchess.Position.from_fen("7k/8/8/8/8/8/8/KN3N2 w - - 0 1")?
+    assert ambiguous.from_san("Nbd2")? == uci("b1d2")?
+    for text in ["Nd2", "N1d2", "Nb1d2"] { assert (try ambiguous.from_san(text)).is_err() }
+}
+
 test "a whole game in SAN" {
     // Morphy v Duke of Brunswick and Count Isouard, Paris 1858.
     let position = bchess.Position.initial()
-    for expected in [
+    for text in [
         "e4", "e5", "Nf3", "d6", "d4", "Bg4", "dxe5", "Bxf3", "Qxf3", "dxe5", "Bc4", "Nf6",
         "Qb3", "Qe7", "Nc3", "c6", "Bg5", "b5", "Nxb5", "cxb5", "Bxb5+", "Nbd7", "O-O-O", "Rd8",
         "Rxd7", "Rxd7", "Rd1", "Qe6", "Bxd7+", "Nxd7", "Qb8+", "Nxb8", "Rd8#",
     ] {
-        let matches: Vec<bchess.Move> = []
-        for move_ in position.legal_moves() {
-            if position.to_san(move_)? == expected { matches.push(move_) }
-        }
-        assert matches.len() == 1
-        position.make(matches[0])?
+        position.make(position.from_san(text)?)?
     }
     assert position.to_fen() == "1n1Rkb1r/p4ppp/4q3/4p1B1/4P3/8/PPP2PPP/2K5 b k - 1 17"
 }
@@ -778,7 +790,9 @@ test "every move has its own SAN, and every position survives a FEN round trip" 
             let names: Set<str> = Set.new()
             for move_ in position.legal_moves() {
                 assert uci(move_.to_uci())? == move_
-                assert names.insert(position.to_san(move_)?)
+                let san = position.to_san(move_)?
+                assert position.from_san(san)? == move_
+                assert names.insert(san)
             }
         }
     }

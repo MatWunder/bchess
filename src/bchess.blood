@@ -373,7 +373,6 @@ priv fn add_castling_moves(mut moves: Vec<Move>, position: Position, king: Squar
 
 priv fn add_pawn_moves(mut moves: Vec<Move>, position: Position, from: Square) {
     let forward = position.side_to_move.forward()
-    // Captures, including en passant.
     for files in [-1i8, 1] {
         if from.step(files, forward) is .Some(to) {
             let is_capture = if position.board[to] is .Some(target) {
@@ -384,7 +383,6 @@ priv fn add_pawn_moves(mut moves: Vec<Move>, position: Position, from: Square) {
             if is_capture { add_pawn_move(mut moves, from, to) }
         }
     }
-    // One square forward, or two from the home rank.
     let .Some(one) = from.step(0, forward) else { return }
     if position.board[one] is .Some(_) { return }
     add_pawn_move(mut moves, from, one)
@@ -694,7 +692,7 @@ priv fn parse_counter(text: str) -> Option<u32> {
 
 // Notation
 
-/// The text is not a square or a UCI move.
+/// The text is not a square, a UCI move or the SAN of a legal move.
 @derive(Copy)
 pub struct InvalidNotation {}
 
@@ -734,12 +732,26 @@ pub fn Move.to_uci(move_: Move) -> str {
 pub fn Position.to_san(position: Position, move_: Move) -> str fails { IllegalMove } {
     let moves = position.legal_moves()
     if !moves.contains(move_) { fail IllegalMove {} }
+    san_text(position, moves, move_)
+}
+
+/// Reads the SAN of a legal move, spelled exactly as `to_san` writes it.
+pub fn Position.from_san(position: Position, text: str) -> Move fails { InvalidNotation } {
+    let moves = position.legal_moves()
+    for move_ in moves {
+        if san_text(position, moves, move_) == text { return move_ }
+    }
+    fail InvalidNotation {}
+}
+
+/// `moves` are all legal moves, and `move_` is one of them.
+priv fn san_text(position: Position, moves: Vec<Move>, move_: Move) -> str {
     let after = position
     after.make_unchecked(move_)
     let check = if !after.in_check() { "" } else if after.legal_moves().is_empty() { "#" } else { "+" }
 
     let Move { from, to, promotion } = move_
-    let .Some(piece) = position.board[from] else { fail IllegalMove {} }
+    let .Some(piece) = position.board[from] else { return "" }
     if piece.piece_type == .King && from.file() == 4 {
         if to.file() == 6 { return "O-O$check" }
         if to.file() == 2 { return "O-O-O$check" }

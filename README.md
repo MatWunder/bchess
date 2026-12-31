@@ -42,7 +42,7 @@ Use `Position` for a single position and `Game` to also take moves back and dete
 - **Draws:** stalemate, insufficient material, fivefold repetition and the 75-move rule end the game. Threefold repetition and the 50-move rule only allow a claim: see `can_claim_threefold_repetition` and `can_claim_fifty_move_rule`.
 - **Insufficient material** does not cover blocked positions where neither side can ever win.
 - **FEN** parsing is strict: all six fields, single spaces, castling rights in the order `KQkq`. The en passant square is kept only if the capture is legal.
-- **SAN** can be written but not read.
+- **SAN** is read exactly as it is written: where `Qh4#` is correct, `Qh4` is rejected.
 
 ## Tested
 

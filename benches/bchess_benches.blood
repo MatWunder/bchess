@@ -40,3 +40,20 @@ pub fn bench_to_fen(mut b: std.perf.Bencher) -> u64 {
     while b.step() { total += position.to_fen().len() }
     total
 }
+
+/// Reads all 48 legal moves.
+pub fn bench_from_san(mut b: std.perf.Bencher) -> u64 {
+    let position = kiwipete()
+    let names: Vec<str> = []
+    for move_ in position.legal_moves() {
+        if (try position.to_san(move_)) is .Ok(san) { names.push(san) }
+    }
+    assert names.len() == 48
+    let total: u64 = 0
+    while b.step() {
+        for san in names {
+            if (try position.from_san(san)) is .Ok(move_) { total += move_.to.to_u64() }
+        }
+    }
+    total
+}
