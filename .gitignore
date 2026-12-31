@@ -1,0 +1,18 @@
+# Local documents
+.scratch/
+
+# Blood caches and build output
+.blood/
+*.db
+*.db-*
+/readme
+*.exe
+*.o
+
+# macOS
+.DS_Store
+
+# Editors and tools
+.vscode/
+*.code-workspace
+*.swp

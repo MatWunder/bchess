@@ -1,0 +1,784 @@
+// The rules of standard chess, bottom up: pieces, squares, positions, attacks, moves, games, FEN, notation.
+namespace bchess
+
+// Pieces
+
+@derive(Copy, Eq, Show)
+pub enum Color {
+    White
+    Black
+}
+
+pub fn Color.opposite(color: Color) -> Color {
+    match color {
+        .White => .Black,
+        .Black => .White,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum PieceType {
+    Pawn
+    Knight
+    Bishop
+    Rook
+    Queen
+    King
+}
+
+@derive(Copy, Eq, Show)
+pub struct Piece {
+    pub color: Color
+    pub piece_type: PieceType
+}
+
+// Squares and moves
+
+/// a1 = 0, b1 = 1, up to h8 = 63.
+pub type Square = u8 where self < 64
+
+// Lets `Option<Square>` be compared.
+impl Eq for Square {
+    fn eq(a: Square, b: Square) -> bool {
+        a == b
+    }
+}
+
+/// 0 (a) to 7 (h).
+pub fn Square.file(square: Square) -> u8 { square % 8 }
+
+/// 0 (first rank) to 7 (eighth rank).
+pub fn Square.rank(square: Square) -> u8 { square / 8 }
+
+// Home squares of the kings and rooks, for castling.
+priv const A1: Square = 0
+priv const E1: Square = 4
+priv const H1: Square = 7
+priv const A8: Square = 56
+priv const E8: Square = 60
+priv const H8: Square = 63
+
+/// Castling is the king's move, such as e1 to g1.
+@derive(Copy, Eq)
+pub struct Move {
+    pub from: Square
+    pub to: Square
+    pub promotion: Option<PieceType> = .None
+}
+
+// Positions
+
+@derive(Copy, Eq)
+pub struct CastlingRights {
+    pub white_kingside: bool
+    pub white_queenside: bool
+    pub black_kingside: bool
+    pub black_queenside: bool
+}
+
+/// Everything a FEN records, always valid. `==` also compares the move counters.
+@derive(Copy, Eq)
+pub struct Position {
+    /// Indexed by `Square`.
+    priv board: [Option<Piece>; 64]
+    priv side_to_move: Color
+    priv castling_rights: CastlingRights
+    priv en_passant_square: Option<Square>
+    priv halfmove_clock: u32
+    priv fullmove_number: u32
+}
+
+pub fn Position.initial() -> Position {
+    let back_rank: [PieceType; 8] = [.Rook, .Knight, .Bishop, .Queen, .King, .Bishop, .Knight, .Rook]
+    let board: [Option<Piece>; 64] = [.None; 64]
+    for file in 0..8 {
+        board[file] = .Some(Piece { color: .White, piece_type: back_rank[file] })
+        board[8 + file] = .Some(Piece { color: .White, piece_type: .Pawn })
+        board[48 + file] = .Some(Piece { color: .Black, piece_type: .Pawn })
+        board[56 + file] = .Some(Piece { color: .Black, piece_type: back_rank[file] })
+    }
+    Position {
+        board,
+        side_to_move: .White,
+        castling_rights: CastlingRights {
+            white_kingside: true,
+            white_queenside: true,
+            black_kingside: true,
+            black_queenside: true,
+        },
+        en_passant_square: .None,
+        halfmove_clock: 0,
+        fullmove_number: 1,
+    }
+}
+
+pub fn Position.piece_at(position: Position, square: Square) -> Option<Piece> { position.board[square] }
+
+pub fn Position.side_to_move(position: Position) -> Color { position.side_to_move }
+
+pub fn Position.castling_rights(position: Position) -> CastlingRights { position.castling_rights }
+
+/// The square a pawn just skipped, if it can legally be captured there.
+pub fn Position.en_passant_square(position: Position) -> Option<Square> { position.en_passant_square }
+
+/// Plies since the last capture or pawn move.
+pub fn Position.halfmove_clock(position: Position) -> u32 { position.halfmove_clock }
+
+/// Starts at 1, rises after each Black move.
+pub fn Position.fullmove_number(position: Position) -> u32 { position.fullmove_number }
+
+// Attacks
+
+// Steps are (files, ranks).
+priv const KNIGHT_STEPS: [(i8, i8); 8] = [(1, 2), (2, 1), (2, -1), (1, -2), (-1, -2), (-2, -1), (-2, 1), (-1, 2)]
+priv const DIAGONAL_STEPS: [(i8, i8); 4] = [(1, 1), (1, -1), (-1, -1), (-1, 1)]
+priv const STRAIGHT_STEPS: [(i8, i8); 4] = [(0, 1), (1, 0), (0, -1), (-1, 0)]
+priv const ALL_STEPS: [(i8, i8); 8] = [(1, 1), (1, -1), (-1, -1), (-1, 1), (0, 1), (1, 0), (0, -1), (-1, 0)]
+
+/// The direction pawns move in.
+priv fn Color.forward(color: Color) -> i8 {
+    match color {
+        .White => 1,
+        .Black => -1,
+    }
+}
+
+/// `.None` if the step leaves the board.
+priv fn Square.step(square: Square, files: i8, ranks: i8) -> Option<Square> {
+    let file = square.file().to_i8() + files
+    let rank = square.rank().to_i8() + ranks
+    if file < 0 || file > 7 || rank < 0 || rank > 7 { return .None }
+    .Some(Square((rank * 8 + file).to_u8()))
+}
+
+priv fn has_piece_at_step(board: [Option<Piece>; 64], square: Square, files: i8, ranks: i8, piece: Piece) -> bool {
+    if square.step(files, ranks) is .Some(target) { board[target] == .Some(piece) } else { false }
+}
+
+/// Whether the first piece along any line is a `slider` or queen of color `by`.
+priv fn is_attacked_along(board: [Option<Piece>; 64], square: Square, by: Color, steps: [(i8, i8); 4], slider: PieceType) -> bool {
+    for (files, ranks) in steps {
+        let next = square.step(files, ranks)
+        while next is .Some(target) {
+            if board[target] is .Some(piece) {
+                if piece.color == by && (piece.piece_type == slider || piece.piece_type == .Queen) { return true }
+                break
+            }
+            next = target.step(files, ranks)
+        }
+    }
+    false
+}
+
+/// Whether color `by` attacks `square`. Looks outward from the square, not at every piece.
+priv fn is_attacked(board: [Option<Piece>; 64], square: Square, by: Color) -> bool {
+    for (files, ranks) in KNIGHT_STEPS {
+        if has_piece_at_step(board, square, files, ranks, Piece { color: by, piece_type: .Knight }) { return true }
+    }
+    for (files, ranks) in ALL_STEPS {
+        if has_piece_at_step(board, square, files, ranks, Piece { color: by, piece_type: .King }) { return true }
+    }
+    let pawn = Piece { color: by, piece_type: .Pawn }
+    has_piece_at_step(board, square, -1, -by.forward(), pawn)
+        || has_piece_at_step(board, square, 1, -by.forward(), pawn)
+        || is_attacked_along(board, square, by, DIAGONAL_STEPS, .Bishop)
+        || is_attacked_along(board, square, by, STRAIGHT_STEPS, .Rook)
+}
+
+priv fn king_square(board: [Option<Piece>; 64], color: Color) -> Option<Square> {
+    let king = Piece { color, piece_type: .King }
+    for i in 0..64 {
+        if board[i] == .Some(king) { return .Some(Square(i.to_u8())) }
+    }
+    .None
+}
+
+priv fn is_king_attacked(board: [Option<Piece>; 64], color: Color) -> bool {
+    if king_square(board, color) is .Some(king) { is_attacked(board, king, color.opposite()) } else { false }
+}
+
+/// Tries the capture from both sides, since it can expose the king.
+priv fn can_capture_en_passant(board: [Option<Piece>; 64], color: Color, target: Square) -> bool {
+    let pawn: Option<Piece> = .Some(Piece { color, piece_type: .Pawn })
+    let .Some(captured) = target.step(0, -color.forward()) else { return false }
+    for files in [-1i8, 1] {
+        if target.step(files, -color.forward()) is .Some(from) && board[from] == pawn {
+            let after = board
+            after[from] = .None
+            after[captured] = .None
+            after[target] = pawn
+            if !is_king_attacked(after, color) { return true }
+        }
+    }
+    false
+}
+
+// Moves
+
+/// The move is not legal in the position.
+@derive(Copy)
+pub struct IllegalMove {}
+
+/// Whether the side to move is in check.
+pub fn Position.in_check(position: Position) -> bool { is_king_attacked(position.board, position.side_to_move) }
+
+/// Tries every pseudo-legal move and keeps those that leave the king safe.
+pub fn Position.legal_moves(position: Position) -> Vec<Move> {
+    let moves: Vec<Move> = Vec.with_capacity(64) // enough for most positions
+    // Finding the king once, not after every move, makes perft over twice as fast.
+    let .Some(king) = king_square(position.board, position.side_to_move) else { return moves }
+    let enemy = position.side_to_move.opposite()
+    for candidate in pseudo_legal_moves(position) {
+        let after = position
+        after.make_unchecked(candidate)
+        let king_after = if candidate.from == king { candidate.to } else { king }
+        if !is_attacked(after.board, king_after, enemy) { moves.push(candidate) }
+    }
+    moves
+}
+
+/// Plays a legal move in place. Copy the position first to keep the old one.
+pub fn Position.make(mut position: Position, move_: Move) fails { IllegalMove } {
+    // Checking only this move is much cheaper than generating all legal ones.
+    if !pseudo_legal_moves(position).contains(move_) { fail IllegalMove {} }
+    let after = position
+    after.make_unchecked(move_)
+    if is_king_attacked(after.board, position.side_to_move) { fail IllegalMove {} }
+    position = after
+}
+
+/// Counts the legal move sequences of length `depth`, to verify move generation.
+pub fn Position.perft(position: Position, depth: u32) -> u64 {
+    if depth == 0 { return 1 }
+    let moves = position.legal_moves()
+    if depth == 1 { return moves.len() } // much faster than playing them
+    let count: u64 = 0
+    for move_ in moves {
+        let after = position
+        after.make_unchecked(move_)
+        count += after.perft(depth - 1)
+    }
+    count
+}
+
+/// Plays a move that must be pseudo-legal.
+priv fn Position.make_unchecked(mut position: Position, move_: Move) {
+    let Move { from, to, promotion } = move_
+    let .Some(piece) = position.board[from] else { return }
+    let color = piece.color
+    let is_pawn = piece.piece_type == .Pawn
+    let is_capture = position.board[to] is .Some(_)
+
+    position.board[from] = .None
+    position.board[to] = .Some(Piece { color, piece_type: promotion ?? piece.piece_type })
+    if is_pawn && position.en_passant_square == .Some(to) && to.step(0, -color.forward()) is .Some(captured) {
+        position.board[captured] = .None
+    }
+    // Castling also moves the rook to the square the king crossed.
+    if piece.piece_type == .King && from.file() == 4 {
+        if to.file() == 6 {
+            position.board[to - 1] = position.board[to + 1]
+            position.board[to + 1] = .None
+        } else if to.file() == 2 {
+            position.board[to + 1] = position.board[to - 2]
+            position.board[to - 2] = .None
+        }
+    }
+
+    // A right is lost once anything leaves or reaches its king or rook square.
+    let rights = position.castling_rights
+    position.castling_rights = CastlingRights {
+        white_kingside: rights.white_kingside && !move_.touches(E1) && !move_.touches(H1),
+        white_queenside: rights.white_queenside && !move_.touches(E1) && !move_.touches(A1),
+        black_kingside: rights.black_kingside && !move_.touches(E8) && !move_.touches(H8),
+        black_queenside: rights.black_queenside && !move_.touches(E8) && !move_.touches(A8),
+    }
+
+    position.side_to_move = color.opposite()
+    position.en_passant_square = .None
+    if is_pawn && from.step(0, 2 * color.forward()) == .Some(to) {
+        if from.step(0, color.forward()) is .Some(skipped) && can_capture_en_passant(position.board, color.opposite(), skipped) {
+            position.en_passant_square = .Some(skipped)
+        }
+    }
+
+    // Saturating, because a FEN can set the counters to their maximum.
+    position.halfmove_clock = if is_pawn || is_capture { 0 } else { std.u32.saturating_add(position.halfmove_clock, 1) }
+    if color == .Black { position.fullmove_number = std.u32.saturating_add(position.fullmove_number, 1) }
+}
+
+priv fn Move.touches(move_: Move, square: Square) -> bool { move_.from == square || move_.to == square }
+
+/// Moves by piece movement alone. They may leave the king in check.
+priv fn pseudo_legal_moves(position: Position) -> Vec<Move> {
+    let moves: Vec<Move> = Vec.with_capacity(64)
+    for i in 0..64 {
+        let .Some(piece) = position.board[i] else { continue }
+        if piece.color != position.side_to_move { continue }
+        let from = Square(i.to_u8())
+        match piece.piece_type {
+            .Pawn => add_pawn_moves(mut moves, position, from),
+            .Knight => add_moves(mut moves, position, from, KNIGHT_STEPS, false),
+            .Bishop => add_moves(mut moves, position, from, DIAGONAL_STEPS, true),
+            .Rook => add_moves(mut moves, position, from, STRAIGHT_STEPS, true),
+            .Queen => add_moves(mut moves, position, from, ALL_STEPS, true),
+            .King => {
+                add_moves(mut moves, position, from, ALL_STEPS, false)
+                add_castling_moves(mut moves, position, from)
+            },
+        }
+    }
+    moves
+}
+
+/// Follows each step once, or until blocked if the piece slides.
+priv fn add_moves(mut moves: Vec<Move>, position: Position, from: Square, steps: [(i8, i8)], slides: bool) {
+    for (files, ranks) in steps {
+        let next = from.step(files, ranks)
+        while next is .Some(to) {
+            if position.board[to] is .Some(blocker) {
+                if blocker.color != position.side_to_move { moves.push(Move { from, to }) }
+                break
+            }
+            moves.push(Move { from, to })
+            next = if slides { to.step(files, ranks) } else { .None }
+        }
+    }
+}
+
+/// A right implies that the king and rook are at home.
+priv fn add_castling_moves(mut moves: Vec<Move>, position: Position, king: Square) {
+    let rights = position.castling_rights
+    let (kingside, queenside) = match position.side_to_move {
+        .White => (rights.white_kingside, rights.white_queenside),
+        .Black => (rights.black_kingside, rights.black_queenside),
+    }
+    if !(kingside || queenside) || position.in_check() { return }
+    // The king may not cross an attacked square. `legal_moves` checks where it lands.
+    let enemy = position.side_to_move.opposite()
+    if kingside
+        && position.board[king + 1] is .None
+        && position.board[king + 2] is .None
+        && !is_attacked(position.board, Square(king + 1), enemy) {
+        moves.push(Move { from: king, to: Square(king + 2) })
+    }
+    if queenside
+        && position.board[king - 1] is .None
+        && position.board[king - 2] is .None
+        && position.board[king - 3] is .None
+        && !is_attacked(position.board, Square(king - 1), enemy) {
+        moves.push(Move { from: king, to: Square(king - 2) })
+    }
+}
+
+priv fn add_pawn_moves(mut moves: Vec<Move>, position: Position, from: Square) {
+    let forward = position.side_to_move.forward()
+    // Captures, including en passant.
+    for files in [-1i8, 1] {
+        if from.step(files, forward) is .Some(to) {
+            let is_capture = if position.board[to] is .Some(target) {
+                target.color != position.side_to_move
+            } else {
+                position.en_passant_square == .Some(to)
+            }
+            if is_capture { add_pawn_move(mut moves, from, to) }
+        }
+    }
+    // One square forward, or two from the home rank.
+    let .Some(one) = from.step(0, forward) else { return }
+    if position.board[one] is .Some(_) { return }
+    add_pawn_move(mut moves, from, one)
+    let home_rank: u8 = if position.side_to_move == .White { 1 } else { 6 }
+    if from.rank() != home_rank { return }
+    let .Some(two) = one.step(0, forward) else { return }
+    if position.board[two] is .None { moves.push(Move { from, to: two }) }
+}
+
+/// Adds one move, or all four promotions on the last rank.
+priv fn add_pawn_move(mut moves: Vec<Move>, from: Square, to: Square) {
+    if to.rank() != 0 && to.rank() != 7 {
+        moves.push(Move { from, to })
+        return
+    }
+    let choices: [PieceType; 4] = [.Queen, .Rook, .Bishop, .Knight]
+    for choice in choices {
+        moves.push(Move { from, to, promotion: .Some(choice) })
+    }
+}
+
+// Games
+
+/// The current position and all earlier ones, for repetition and `unmake`.
+pub struct Game {
+    priv positions: Vec<Position>
+}
+
+@derive(Copy, Eq, Show)
+pub enum GameResult {
+    Ongoing
+    Checkmate { winner: Color }
+    Draw { reason: DrawReason }
+}
+
+/// The draws that end a game by themselves.
+@derive(Copy, Eq, Show)
+pub enum DrawReason {
+    Stalemate
+    InsufficientMaterial
+    FivefoldRepetition
+    SeventyFiveMoveRule
+}
+
+/// The game has already ended.
+@derive(Copy)
+pub struct GameOver {}
+
+pub fn Game.new(position: Position) -> Game { Game { positions: [position] } }
+
+pub fn Game.position(game: Game) -> Position { game.positions[game.positions.len() - 1] }
+
+/// Plays a legal move, unless checkmate or an automatic draw has ended the game.
+pub fn Game.make(mut game: Game, move_: Move) fails { IllegalMove, GameOver } {
+    if game.result() != .Ongoing { fail GameOver {} }
+    let next = game.position()
+    next.make(move_)?
+    game.positions.push(next)
+}
+
+/// Takes back the last move, or fails if there is none.
+pub fn Game.unmake(mut game: Game) fails { NotFound } {
+    if game.positions.len() == 1 { fail NotFound {} }
+    let _ = game.positions.pop()?
+}
+
+/// Checkmate and stalemate come first, then the draws in the order of `DrawReason`.
+pub fn Game.result(game: Game) -> GameResult {
+    let position = game.position()
+    if position.legal_moves().is_empty() {
+        return if position.in_check() {
+            .Checkmate(position.side_to_move.opposite())
+        } else {
+            .Draw(.Stalemate)
+        }
+    }
+    if has_insufficient_material(position.board) { return .Draw(.InsufficientMaterial) }
+    if game.repetitions() >= 5 { return .Draw(.FivefoldRepetition) }
+    if position.halfmove_clock >= 150 { return .Draw(.SeventyFiveMoveRule) }
+    .Ongoing
+}
+
+/// Always false once the game is over.
+pub fn Game.can_claim_threefold_repetition(game: Game) -> bool {
+    game.repetitions() >= 3 && game.result() == .Ongoing
+}
+
+/// Always false once the game is over.
+pub fn Game.can_claim_fifty_move_rule(game: Game) -> bool {
+    game.position().halfmove_clock >= 100 && game.result() == .Ongoing
+}
+
+/// How often the current position has occurred, ignoring the move counters.
+priv fn Game.repetitions(game: Game) -> u64 {
+    let current = game.position()
+    let count: u64 = 0
+    for earlier in game.positions {
+        if earlier.board == current.board
+            && earlier.side_to_move == current.side_to_move
+            && earlier.castling_rights == current.castling_rights
+            && earlier.en_passant_square == current.en_passant_square {
+            count += 1
+        }
+    }
+    count
+}
+
+/// Only kings; one knight; or bishops that all stand on one square color.
+priv fn has_insufficient_material(board: [Option<Piece>; 64]) -> bool {
+    let knights: u64 = 0
+    let light_bishops: u64 = 0
+    let dark_bishops: u64 = 0
+    for i in 0..64 {
+        let .Some(piece) = board[i] else { continue }
+        match piece.piece_type {
+            .King => {},
+            .Knight => knights += 1,
+            .Bishop => if (i / 8 + i % 8) % 2 == 0 { dark_bishops += 1 } else { light_bishops += 1 },
+            .Pawn | .Rook | .Queen => return false,
+        }
+    }
+    if knights > 0 { return knights == 1 && light_bishops + dark_bishops == 0 }
+    light_bishops == 0 || dark_bishops == 0
+}
+
+// FEN
+
+@derive(Copy, Eq, Show)
+pub enum FenError {
+    /// Not six fields separated by single spaces.
+    FieldCount
+    PiecePlacement
+    SideToMove
+    /// Malformed, or the king or rook is not at home.
+    CastlingRights
+    /// Malformed, or no pawn can have just skipped it.
+    EnPassantSquare
+    HalfmoveClock
+    FullmoveNumber
+    /// Not one king per side.
+    KingCount
+    /// A pawn stands on the first or last rank.
+    PawnRank
+    /// The side that just moved is in check.
+    OpponentInCheck
+}
+
+/// Drops an en passant square without a legal capture.
+pub fn Position.from_fen(fen: str) -> Position fails { FenError } {
+    let fields = fen.split(" ")
+    if fields.len() != 6 { fail .FieldCount }
+
+    let board = parse_board(fields[0])?
+    let side_to_move: Color = match fields[1] {
+        "w" => .White,
+        "b" => .Black,
+        _ => fail .SideToMove,
+    }
+    if is_king_attacked(board, side_to_move.opposite()) { fail .OpponentInCheck }
+
+    let fullmove_number = parse_counter(fields[5]) ?? fail .FullmoveNumber
+    if fullmove_number == 0 { fail .FullmoveNumber }
+
+    Position {
+        board,
+        side_to_move,
+        castling_rights: parse_castling_rights(fields[2], board)?,
+        en_passant_square: parse_en_passant_square(fields[3], board, side_to_move)?,
+        halfmove_clock: parse_counter(fields[4]) ?? fail .HalfmoveClock,
+        fullmove_number,
+    }
+}
+
+pub fn Position.to_fen(position: Position) -> str {
+    let board = board_text(position.board)
+    let side = if position.side_to_move == .White { "w" } else { "b" }
+    let rights = castling_text(position.castling_rights)
+    let en_passant = if position.en_passant_square is .Some(square) { square.name() } else { "-" }
+    "$board $side $rights $en_passant ${position.halfmove_clock} ${position.fullmove_number}"
+}
+
+// Most parsers write their result back and compare it with the input.
+// That rejects odd spellings, such as `44` for `8` or `qK` for `Kq`.
+
+priv fn parse_board(text: str) -> [Option<Piece>; 64] fails { FenError } {
+    let ranks = text.split("/")
+    if ranks.len() != 8 { fail .PiecePlacement }
+    let board: [Option<Piece>; 64] = [.None; 64]
+    for row in 0..8 {
+        let rank = 7 - row
+        let file: u64 = 0
+        for i in 0..ranks[row].len() {
+            let c = ranks[row].byte(i)
+            if c >= '1' && c <= '8' {
+                file += (c - '0').to_u64()
+                continue
+            }
+            let .Some(piece) = piece_from_letter(c) else { fail .PiecePlacement }
+            if file > 7 { fail .PiecePlacement }
+            board[rank * 8 + file] = .Some(piece)
+            file += 1
+        }
+    }
+    if board_text(board) != text { fail .PiecePlacement }
+    // Splitting at one king gives two parts.
+    if text.split("K").len() != 2 || text.split("k").len() != 2 { fail .KingCount }
+    let end_ranks = "${ranks[0]}${ranks[7]}"
+    if end_ranks.contains("P") || end_ranks.contains("p") { fail .PawnRank }
+    board
+}
+
+priv fn board_text(board: [Option<Piece>; 64]) -> str {
+    let text = ""
+    for row in 0..8 {
+        if row > 0 { text.push("/") }
+        let empty: u64 = 0
+        for file in 0..8 {
+            if board[(7 - row) * 8 + file] is .Some(piece) {
+                if empty > 0 { text.push("$empty") }
+                empty = 0
+                text.push(piece_letter(piece))
+            } else {
+                empty += 1
+            }
+        }
+        if empty > 0 { text.push("$empty") }
+    }
+    text
+}
+
+priv fn piece_from_letter(letter: u8) -> Option<Piece> {
+    let lower = std.text.ascii_lower(letter)
+    let piece_type: PieceType = match lower {
+        'p' => .Pawn,
+        'n' => .Knight,
+        'b' => .Bishop,
+        'r' => .Rook,
+        'q' => .Queen,
+        'k' => .King,
+        _ => return .None,
+    }
+    .Some(Piece { color: if letter == lower { .Black } else { .White }, piece_type })
+}
+
+priv fn PieceType.letter(piece_type: PieceType) -> str {
+    match piece_type {
+        .Pawn => "p",
+        .Knight => "n",
+        .Bishop => "b",
+        .Rook => "r",
+        .Queen => "q",
+        .King => "k",
+    }
+}
+
+priv fn piece_letter(piece: Piece) -> str {
+    let letter = piece.piece_type.letter()
+    if piece.color == .White { std.text.ascii_upper_str(letter) } else { letter }
+}
+
+priv fn parse_castling_rights(text: str, board: [Option<Piece>; 64]) -> CastlingRights fails { FenError } {
+    let rights = CastlingRights {
+        white_kingside: text.contains("K"),
+        white_queenside: text.contains("Q"),
+        black_kingside: text.contains("k"),
+        black_queenside: text.contains("q"),
+    }
+    if castling_text(rights) != text { fail .CastlingRights }
+    let white_king = board[E1] == piece_from_letter('K')
+    let black_king = board[E8] == piece_from_letter('k')
+    if rights.white_kingside && !(white_king && board[H1] == piece_from_letter('R')) { fail .CastlingRights }
+    if rights.white_queenside && !(white_king && board[A1] == piece_from_letter('R')) { fail .CastlingRights }
+    if rights.black_kingside && !(black_king && board[H8] == piece_from_letter('r')) { fail .CastlingRights }
+    if rights.black_queenside && !(black_king && board[A8] == piece_from_letter('r')) { fail .CastlingRights }
+    rights
+}
+
+priv fn castling_text(rights: CastlingRights) -> str {
+    let text = ""
+    if rights.white_kingside { text.push("K") }
+    if rights.white_queenside { text.push("Q") }
+    if rights.black_kingside { text.push("k") }
+    if rights.black_queenside { text.push("q") }
+    if text.is_empty() { "-" } else { text }
+}
+
+priv fn parse_en_passant_square(text: str, board: [Option<Piece>; 64], side_to_move: Color) -> Option<Square> fails { FenError } {
+    if text == "-" { return .None }
+    let target = Square.from_name(text) catch { InvalidNotation => fail .EnPassantSquare }
+    // The enemy pawn jumped from `origin` over `target`.
+    let enemy_pawn = Piece { color: side_to_move.opposite(), piece_type: .Pawn }
+    let forward = side_to_move.forward()
+    let target_rank: u8 = if side_to_move == .White { 5 } else { 2 }
+    let .Some(origin) = target.step(0, forward) else { fail .EnPassantSquare }
+    let is_possible = target.rank() == target_rank
+        && board[target] is .None
+        && board[origin] is .None
+        && has_piece_at_step(board, target, 0, -forward, enemy_pawn)
+    if !is_possible { fail .EnPassantSquare }
+    if can_capture_en_passant(board, side_to_move, target) { .Some(target) } else { .None }
+}
+
+priv fn parse_counter(text: str) -> Option<u32> {
+    let parsed: Option<u32> = try std.num.parse_u32(text)
+    if parsed is .Some(n) && "$n" == text { .Some(n) } else { .None }
+}
+
+// Notation
+
+/// The text is not a square or a UCI move.
+@derive(Copy)
+pub struct InvalidNotation {}
+
+/// Reads a name such as `e4`.
+pub fn Square.from_name(name: str) -> Square fails { InvalidNotation } {
+    if name.len() != 2 { fail InvalidNotation {} }
+    parse_square(name, 0)?
+}
+
+pub fn Square.name(square: Square) -> str {
+    let files = "abcdefgh"
+    let file = square.file().to_u64()
+    "${files[file..file + 1]}${square.rank() + 1}"
+}
+
+/// Reads a move such as `e2e4` or `e7e8q`, without checking that it is legal.
+pub fn Move.from_uci(text: str) -> Move fails { InvalidNotation } {
+    if text.len() != 4 && text.len() != 5 { fail InvalidNotation {} }
+    let promotion: Option<PieceType> = if text.len() == 4 { .None } else {
+        match text.byte(4) {
+            'q' => .Some(.Queen),
+            'r' => .Some(.Rook),
+            'b' => .Some(.Bishop),
+            'n' => .Some(.Knight),
+            _ => fail InvalidNotation {},
+        }
+    }
+    Move { from: parse_square(text, 0)?, to: parse_square(text, 2)?, promotion }
+}
+
+pub fn Move.to_uci(move_: Move) -> str {
+    let promotion = if move_.promotion is .Some(piece_type) { piece_type.letter() } else { "" }
+    "${move_.from.name()}${move_.to.name()}$promotion"
+}
+
+/// Writes a legal move in SAN, such as `Nbxd7+` or `e8=Q#`.
+pub fn Position.to_san(position: Position, move_: Move) -> str fails { IllegalMove } {
+    let moves = position.legal_moves()
+    if !moves.contains(move_) { fail IllegalMove {} }
+    let after = position
+    after.make_unchecked(move_)
+    let check = if !after.in_check() { "" } else if after.legal_moves().is_empty() { "#" } else { "+" }
+
+    let Move { from, to, promotion } = move_
+    let .Some(piece) = position.board[from] else { fail IllegalMove {} }
+    if piece.piece_type == .King && from.file() == 4 {
+        if to.file() == 6 { return "O-O$check" }
+        if to.file() == 2 { return "O-O-O$check" }
+    }
+    let target = to.name()
+    if piece.piece_type == .Pawn {
+        let capture = if from.file() != to.file() { "${from.name()[0..1]}x" } else { "" }
+        let choice = if promotion is .Some(piece_type) { "=${std.text.ascii_upper_str(piece_type.letter())}" } else { "" }
+        return "$capture$target$choice$check"
+    }
+    let letter = std.text.ascii_upper_str(piece.piece_type.letter())
+    let origin = san_origin(position, moves, move_)
+    let capture = if position.board[to] is .Some(_) { "x" } else { "" }
+    "$letter$origin$capture$target$check"
+}
+
+/// The origin's file, rank or both, if other pieces of the same type can reach the target.
+priv fn san_origin(position: Position, moves: Vec<Move>, move_: Move) -> str {
+    let is_ambiguous = false
+    let shares_file = false
+    let shares_rank = false
+    for other in moves {
+        if other.to != move_.to || other.from == move_.from { continue }
+        if position.board[other.from] != position.board[move_.from] { continue }
+        is_ambiguous = true
+        if other.from.file() == move_.from.file() { shares_file = true }
+        if other.from.rank() == move_.from.rank() { shares_rank = true }
+    }
+    let name = move_.from.name()
+    if !is_ambiguous { return "" }
+    if !shares_file { return name[0..1].clone() }
+    if !shares_rank { return name[1..2].clone() }
+    name
+}
+
+/// Reads the square name at byte `at`. Slicing instead would trap inside a multi-byte character.
+priv fn parse_square(text: str, at: u64) -> Square fails { InvalidNotation } {
+    let file = text.byte(at)
+    let rank = text.byte(at + 1)
+    if file < 'a' || file > 'h' || rank < '1' || rank > '8' { fail InvalidNotation {} }
+    Square((rank - '1') * 8 + (file - 'a'))
+}

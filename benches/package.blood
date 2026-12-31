@@ -1,0 +1,6 @@
+Package {
+    name: "benches"
+    deps: [Dep { name: "bchess", caps: [] }]
+    caps: [.Process, .Stdio]
+    entry: "benches.readme.main"
+}

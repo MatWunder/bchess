@@ -1,0 +1,82 @@
+// Proves the numbers in the README. Run with `blood run --release benches`.
+// Comparing with Stockfish needs `stockfish` on the PATH.
+namespace benches.readme
+
+struct Case {
+    fen: str
+    depth: u32
+    count: u64
+}
+
+/// Published counts: https://www.chessprogramming.org/Perft_Results
+fn cases() -> Vec<Case> {
+    [
+        Case { fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", depth: 5, count: 4865609 },
+        Case { fen: "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1", depth: 4, count: 4085603 },
+        Case { fen: "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1", depth: 6, count: 11030083 },
+        Case { fen: "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1", depth: 4, count: 422333 },
+        Case { fen: "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8", depth: 4, count: 2103487 },
+        Case { fen: "r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10", depth: 4, count: 3894594 },
+    ]
+}
+
+/// Exits with 1 if any count or move list differs.
+pub fn main() -> u8 needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, bchess.FenError } {
+    let all_match = true
+    let total: u64 = 0
+    let total_ns: u64 = 0
+    let positions: Set<str> = Set.new()
+    for case in cases() {
+        let start = bchess.Position.from_fen(case.fen)?
+        let began = std.perf.now_ns()
+        let count = start.perft(case.depth)
+        let ns = std.perf.now_ns() - began
+        total += count
+        total_ns += ns
+        if count != case.count { all_match = false }
+        let verdict = if count == case.count { "ok" } else { "WRONG, expected ${case.count}" }
+        std.sys.Stdio.write_out("perft ${case.depth}: $count $verdict, ${count * 1000 / ns} million/s  ${case.fen}\n")?
+        add_positions(mut positions, start, 2)
+    }
+    std.sys.Stdio.write_out("perft overall: ${total * 1000 / total_ns} million positions/s\n")?
+
+    let differing = count_differences(positions)?
+    std.sys.Stdio.write_out("Stockfish: $differing of ${positions.len()} positions differ in their legal moves\n")?
+    if all_match && differing == 0 { 0 } else { 1 }
+}
+
+/// Collects the FENs of all positions up to `plies` moves away.
+fn add_positions(mut fens: Set<str>, position: bchess.Position, plies: u32) {
+    let _ = fens.insert(position.to_fen())
+    if plies == 0 { return }
+    for move_ in position.legal_moves() {
+        let after = position
+        after.make(move_) catch { bchess.IllegalMove => continue }
+        add_positions(mut fens, after, plies - 1)
+    }
+}
+
+/// Asks Stockfish for the legal moves of every position.
+fn count_differences(fens: Set<str>) -> u64 needs { std.sys.Process } fails { std.sys.IoError, std.Malformed, bchess.FenError } {
+    let stockfish = std.sys.spawn_stdin(std.sys.command("stockfish"))?
+    defer stockfish.abort()
+    let differing: u64 = 0
+    for fen in fens.items_view() {
+        stockfish.write_all("position fen $fen\ngo perft 1\n")?
+        let output = std.bytes.Bytes.new()
+        while !output.to_str()?.contains("Nodes searched") {
+            if stockfish.read_some(mut output)? == 0 { fail std.Malformed { at: 0 } }
+        }
+        // One line per move, such as `e2e4: 1`.
+        let theirs: Vec<str> = []
+        for line in output.to_str()?.lines() {
+            if line.ends_with(": 1") && !line.starts_with("Nodes") { theirs.push(line.replace(": 1", "")) }
+        }
+        let ours: Vec<str> = []
+        for move_ in bchess.Position.from_fen(fen)?.legal_moves() { ours.push(move_.to_uci()) }
+        theirs.sort()
+        ours.sort()
+        if ours != theirs { differing += 1 }
+    }
+    differing
+}

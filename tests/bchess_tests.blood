@@ -1,0 +1,802 @@
+namespace bchess.tests
+
+const INITIAL: str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+
+// Perft positions 2 to 6 from the Chess Programming Wiki.
+const KIWIPETE: str = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1"
+const POSITION_3: str = "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1"
+const POSITION_4: str = "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1"
+const POSITION_5: str = "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8"
+const POSITION_6: str = "r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10"
+
+test "opposite color" {
+    assert bchess.Color.White.opposite() == .Black
+    assert bchess.Color.Black.opposite() == .White
+}
+
+test "squares count along ranks from a1 to h8" {
+    let a1: bchess.Square = 0
+    let b1: bchess.Square = 1
+    let e4: bchess.Square = 28
+    let h8: bchess.Square = 63
+    assert a1.file() == 0 && a1.rank() == 0
+    assert b1.file() == 1 && b1.rank() == 0
+    assert e4.file() == 4 && e4.rank() == 3
+    assert h8.file() == 7 && h8.rank() == 7
+}
+
+test "numbers past 63 are not squares" {
+    assert bchess.Square.check(63) is .Some(_)
+    assert bchess.Square.check(64) is .None
+}
+
+test "optional squares compare by value" {
+    let d3: Option<bchess.Square> = .Some(19)
+    let e3: Option<bchess.Square> = .Some(20)
+    assert e3 == .Some(20)
+    assert e3 != d3
+    assert e3 != .None
+}
+
+fn round_trips(fen: str) -> bool {
+    (try bchess.Position.from_fen(fen)) is .Ok(position) && position.to_fen() == fen
+}
+
+fn is_rejected(fen: str, expected: bchess.FenError) -> bool {
+    (try bchess.Position.from_fen(fen)) is .Err(error) && error == expected
+}
+
+fn drops_en_passant(fen: str) -> bool {
+    (try bchess.Position.from_fen(fen)) is .Ok(position) && position.en_passant_square() is .None
+}
+
+test "FEN of the initial position" {
+    assert bchess.Position.initial().to_fen() == INITIAL
+    assert bchess.Position.from_fen(INITIAL)? == bchess.Position.initial()
+}
+
+test "FEN round trips" {
+    assert round_trips(KIWIPETE)
+    assert round_trips(POSITION_3)
+    assert round_trips(POSITION_4)
+    assert round_trips(POSITION_5)
+    assert round_trips(POSITION_6)
+    assert round_trips("r3k2r/8/8/8/8/8/8/R3K2R b Kq - 0 1")
+    assert round_trips("r3k2r/8/8/8/8/8/8/R3K2R b Qk - 0 1")
+    assert round_trips("8/8/8/4k3/8/8/8/4K3 b - - 149 4294967295")
+}
+
+test "FEN fields reach the position" {
+    let position = bchess.Position.from_fen("4k3/8/8/8/8/8/8/R3K2n b Q - 12 34")?
+    assert position.piece_at(0) == .Some(bchess.Piece { color: .White, piece_type: .Rook })
+    assert position.piece_at(7) == .Some(bchess.Piece { color: .Black, piece_type: .Knight })
+    assert position.piece_at(60) == .Some(bchess.Piece { color: .Black, piece_type: .King })
+    assert position.side_to_move() == .Black
+    let rights = position.castling_rights()
+    assert rights.white_queenside && !rights.white_kingside && !rights.black_kingside && !rights.black_queenside
+    assert position.halfmove_clock() == 12
+    assert position.fullmove_number() == 34
+}
+
+test "FEN needs six fields" {
+    for fen in [
+        "",
+        "4k3/8/8/8/8/8/8/4K3 w - -",
+        "4k3/8/8/8/8/8/8/4K3 w - - 0 1 x",
+        "4k3/8/8/8/8/8/8/4K3 w - - 0 1 ",
+        "4k3/8/8/8/8/8/8/4K3  w - - 0 1",
+    ] {
+        assert is_rejected(fen, .FieldCount)
+    }
+}
+
+test "FEN with malformed piece placement" {
+    for board in [
+        "",
+        "4k3/8/8/8/8/8/4K3",
+        "4k3/8/8/8/8/8/8/8/4K3",
+        "4k3/7/8/8/8/8/8/4K3",
+        "4k3n/8/8/8/8/8/8/4K3",
+        "4k4/8/8/8/8/8/8/4K3",
+        "4k3/9/8/8/8/8/8/4K3",
+        "4k3/44/8/8/8/8/8/4K3",
+        "4k3/08/8/8/8/8/8/4K3",
+        "4k3/8n/8/8/8/8/8/4K3",
+        "4k3/x7/8/8/8/8/8/4K3",
+        "4k3/é6/8/8/8/8/8/4K3",
+    ] {
+        assert is_rejected("$board w - - 0 1", .PiecePlacement)
+    }
+}
+
+test "FEN needs one king per side" {
+    for board in ["8/8/8/8/8/8/8/4K3", "4k3/8/8/8/8/8/8/8", "4k3/8/8/8/8/8/8/K3K3", "k3k3/8/8/8/8/8/8/4K3"] {
+        assert is_rejected("$board w - - 0 1", .KingCount)
+    }
+}
+
+test "FEN with a pawn on the first or last rank" {
+    for board in ["P3k3/8/8/8/8/8/8/4K3", "4k3/8/8/8/8/8/8/4K2P", "4k2p/8/8/8/8/8/8/4K3", "4k3/8/8/8/8/8/8/p3K3"] {
+        assert is_rejected("$board w - - 0 1", .PawnRank)
+    }
+}
+
+test "FEN with a malformed side to move" {
+    for side in ["", "W", "white", "-"] {
+        assert is_rejected("4k3/8/8/8/8/8/8/4K3 $side - - 0 1", .SideToMove)
+    }
+}
+
+test "FEN where the side that just moved is in check" {
+    for fen in [
+        "4k3/3P4/8/8/8/8/8/4K3 w - - 0 1", // pawn, from both sides
+        "4k3/5P2/8/8/8/8/8/4K3 w - - 0 1",
+        "4k3/8/8/8/8/8/3p4/4K3 b - - 0 1",
+        "4k3/8/8/8/8/8/5p2/4K3 b - - 0 1",
+        "4k3/8/3N4/8/8/8/8/4K3 w - - 0 1", // knight
+        "4k3/8/8/7B/8/8/8/4K3 w - - 0 1", // sliders
+        "4k2R/8/8/8/8/8/8/4K3 w - - 0 1",
+        "4k3/8/8/8/Q7/8/8/4K3 w - - 0 1",
+        "4k3/8/8/8/4Q3/8/8/4K3 w - - 0 1",
+        "4k3/8/8/8/8/8/8/r3K3 b - - 0 1",
+        "8/8/8/8/8/8/4k3/4K3 w - - 0 1", // kings
+        "8/8/8/8/8/8/3k4/4K3 b - - 0 1",
+    ] {
+        assert is_rejected(fen, .OpponentInCheck)
+    }
+}
+
+test "FEN where a knight checks from each of its eight squares" {
+    for board in [
+        "8/8/3N4/8/4k3/8/8/K7",
+        "8/8/5N2/8/4k3/8/8/K7",
+        "8/8/8/2N5/4k3/8/8/K7",
+        "8/8/8/6N1/4k3/8/8/K7",
+        "8/8/8/8/4k3/2N5/8/K7",
+        "8/8/8/8/4k3/6N1/8/K7",
+        "8/8/8/8/4k3/8/3N4/K7",
+        "8/8/8/8/4k3/8/5N2/K7",
+    ] {
+        assert is_rejected("$board w - - 0 1", .OpponentInCheck)
+    }
+}
+
+test "FEN where the side that just moved is not in check" {
+    for fen in [
+        "4k3/4P3/8/8/8/8/8/4K3 w - - 0 1", // a pawn does not attack straight ahead
+        "8/8/8/3P4/4k3/8/8/K7 w - - 0 1", // nor backwards
+        "8/8/8/4k3/3P4/8/8/4K3 b - - 0 1", // the side to move may be in check
+        "4k3/8/6p1/7B/8/8/8/4K3 w - - 0 1", // blocked sliders
+        "4kn1R/8/8/8/8/8/8/4K3 w - - 0 1",
+        "4k3/8/8/8/4B3/8/8/4K3 w - - 0 1", // sliders on the wrong lines
+        "4k3/8/8/8/R7/8/8/4K3 w - - 0 1",
+        "8/8/8/8/8/4k3/8/4K3 w - - 0 1", // kings two squares apart
+        "7k/N7/8/8/8/8/8/K7 w - - 0 1", // attacks do not wrap around the board
+    ] {
+        assert round_trips(fen)
+    }
+}
+
+test "FEN with malformed castling rights" {
+    for rights in ["", "x", "qkQK", "KK", "K-", "--"] {
+        assert is_rejected("r3k2r/8/8/8/8/8/8/R3K2R w $rights - 0 1", .CastlingRights)
+    }
+}
+
+test "FEN with castling rights but no king or rook at home" {
+    for start in [
+        "r3k2r/8/8/8/8/8/8/R3K3 w K",
+        "r3k2r/8/8/8/8/8/8/4K2R w Q",
+        "r3k3/8/8/8/8/8/8/R3K2R w k",
+        "4k2r/8/8/8/8/8/8/R3K2R w q",
+        "r3k2r/8/8/8/8/8/8/R4K1R w K",
+        "r3k2r/8/8/8/8/8/8/R2K3R w Q",
+        "r4k1r/8/8/8/8/8/8/R3K2R w k",
+        "r2k3r/8/8/8/8/8/8/R3K2R w q",
+        "r3k2r/8/8/8/8/8/8/R3K2r w K",
+        "r3k2r/8/8/8/8/8/8/r3K2R w Q",
+        "r3k2R/8/8/8/8/8/8/R3K2R b k",
+        "R3k2r/8/8/8/8/8/8/R3K2R b q",
+    ] {
+        assert is_rejected("$start - 0 1", .CastlingRights)
+    }
+}
+
+test "FEN keeps an en passant square with a legal capture" {
+    assert round_trips("rnbqkbnr/ppp1p1pp/8/3pPp2/8/8/PPPP1PPP/RNBQKBNR w KQkq f6 0 3")
+    assert round_trips("7k/8/8/8/3Pp3/8/8/K7 b - d3 0 1")
+    assert round_trips("7k/8/8/3pP3/4K3/8/8/8 w - d6 0 1") // captures the checking pawn
+    assert round_trips("4r2k/8/8/2PpP3/8/8/8/4K3 w - d6 0 1") // only one of two pawns is pinned
+    assert round_trips("2r4k/8/8/2PpP3/8/8/8/2K5 w - d6 0 1") // the other one is
+    assert round_trips("3r3k/8/8/3pP3/8/8/8/3K4 w - d6 0 1") // the capturing pawn blocks the file
+    let position = bchess.Position.from_fen("7k/8/8/8/3Pp3/8/8/K7 b - d3 0 1")?
+    assert position.en_passant_square() == .Some(19)
+}
+
+test "FEN drops an en passant square without a legal capture" {
+    assert drops_en_passant("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1") // no pawn beside it
+    assert drops_en_passant("7k/8/8/3pN3/8/8/8/K7 w - d6 0 1") // not a pawn
+    assert drops_en_passant("7k/8/8/p7/7P/8/8/K7 w - a6 0 1") // no wrap around the board
+    assert drops_en_passant("4r2k/8/8/3pP3/8/8/8/4K3 w - d6 0 1") // pinned
+    assert drops_en_passant("7k/8/8/K2pP2r/8/8/8/8 w - d6 0 1") // both pawns leave the rank
+    assert drops_en_passant("7k/8/8/3pP3/8/8/8/K6r w - d6 0 1") // in check from elsewhere
+}
+
+test "FEN with an impossible en passant square" {
+    for square in ["", "e", "e33", "i6", "e9", "e0", "E6", "d5", "d3", "e6", "d7"] {
+        assert is_rejected("7k/8/8/3pP3/8/8/8/K7 w - $square 0 1", .EnPassantSquare)
+    }
+    assert is_rejected("7k/8/3n4/3pP3/8/8/8/K7 w - d6 0 1", .EnPassantSquare) // occupied
+    assert is_rejected("7k/3n4/8/3pP3/8/8/8/K7 w - d6 0 1", .EnPassantSquare) // origin occupied
+    assert is_rejected("7k/8/8/3PP3/8/8/8/K7 w - d6 0 1", .EnPassantSquare) // own pawn
+    assert is_rejected("7k/8/8/8/3Pp3/8/8/K7 b - d6 0 1", .EnPassantSquare) // wrong side
+    assert is_rejected("7k/8/8/8/8/4p3/8/K7 w - e4 0 1", .EnPassantSquare) // wrong rank
+}
+
+test "FEN with malformed counters" {
+    for counter in ["", "-", "-1", "+1", "01", "1.5", "x", "4294967296"] {
+        assert is_rejected("4k3/8/8/8/8/8/8/4K3 w - - $counter 1", .HalfmoveClock)
+        assert is_rejected("4k3/8/8/8/8/8/8/4K3 w - - 0 $counter", .FullmoveNumber)
+    }
+    assert is_rejected("4k3/8/8/8/8/8/8/4K3 w - - 0 0", .FullmoveNumber)
+}
+
+fn uci(text: str) -> bchess.Move fails { bchess.InvalidNotation } { bchess.Move.from_uci(text)? }
+
+/// Where the piece on `from` can move, from a1 to h8. Promotions count once each.
+fn destinations(fen: str, from: str) -> str fails { bchess.FenError } {
+    let moves = bchess.Position.from_fen(fen)?.legal_moves()
+    let names: Vec<str> = []
+    for i in 0..64 {
+        let to = bchess.Square(i.to_u8())
+        for move_ in moves {
+            if move_.from.name() == from && move_.to == to { names.push(to.name()) }
+        }
+    }
+    std.text.join(names, " ")
+}
+
+/// The FEN after playing moves such as "e2e4 e7e5".
+fn after(fen: str, moves: str) -> str fails { bchess.FenError, bchess.IllegalMove, bchess.InvalidNotation } {
+    let position = bchess.Position.from_fen(fen)?
+    for name in moves.split(" ") { position.make(uci(name)?)? }
+    position.to_fen()
+}
+
+fn is_illegal(fen: str, move_: bchess.Move) -> bool fails { bchess.FenError } {
+    let position = bchess.Position.from_fen(fen)?
+    let before = position
+    (try position.make(move_)).is_err() && position == before
+}
+
+test "only the side to move has moves" {
+    assert destinations("4k3/8/8/8/8/8/8/4K3 w - - 0 1", "e8")? == ""
+    assert destinations("4k3/8/8/8/8/8/8/4K3 b - - 0 1", "e8")? == "d7 e7 f7 d8 f8"
+}
+
+test "knight moves" {
+    assert destinations("k7/8/8/8/3N4/8/8/K7 w - - 0 1", "d4")? == "c2 e2 b3 f3 b5 f5 c6 e6"
+    assert destinations("k7/8/8/8/8/8/8/K6N w - - 0 1", "h1")? == "f2 g3"
+    assert destinations("k7/8/8/8/8/6p1/5P2/K6N w - - 0 1", "h1")? == "g3" // captures, but not its own pawn
+}
+
+test "king moves" {
+    assert destinations("k7/8/8/8/3K4/8/8/8 w - - 0 1", "d4")? == "c3 d3 e3 c4 e4 c5 d5 e5"
+    assert destinations("k7/8/8/8/8/8/Pp6/K7 w - - 0 1", "a1")? == "b1 b2"
+}
+
+test "sliding moves stop at the edge, before own pieces and on enemy pieces" {
+    assert destinations("k7/8/1p6/8/3B4/8/5P2/K7 w - - 0 1", "d4")? == "b2 c3 e3 c5 e5 b6 f6 g7 h8"
+    assert destinations("k7/3p4/8/8/1P1R4/8/8/K7 w - - 0 1", "d4")? == "d1 d2 d3 c4 e4 f4 g4 h4 d5 d6 d7"
+    assert destinations("6k1/8/1p1p4/8/1P1Q1p2/8/1P1P1P2/7K w - - 0 1", "d4")? == "c3 d3 e3 c4 e4 f4 c5 d5 e5 b6 d6 f6 g7 h8"
+}
+
+test "pawn pushes" {
+    assert destinations("k7/8/8/8/8/4P3/8/K7 w - - 0 1", "e3")? == "e4"
+    assert destinations("k7/4p3/8/8/8/8/8/K7 b - - 0 1", "e7")? == "e5 e6"
+    assert destinations("k7/8/4p3/8/8/8/8/K7 b - - 0 1", "e6")? == "e5"
+    assert destinations("k7/8/8/8/4p3/8/4P3/K7 w - - 0 1", "e2")? == "e3" // second square taken
+    assert destinations("k7/8/8/8/8/4p3/4P3/K7 w - - 0 1", "e2")? == "" // no jumping, no capture ahead
+}
+
+test "pawn captures" {
+    assert destinations("k7/8/8/8/8/3p1p2/4P3/K7 w - - 0 1", "e2")? == "d3 e3 f3 e4"
+    assert destinations("k7/4p3/3P1P2/8/8/8/8/K7 b - - 0 1", "e7")? == "e5 d6 e6 f6"
+    assert destinations("k7/8/8/8/8/3N1N2/4P3/K7 w - - 0 1", "e2")? == "e3 e4" // not its own pieces
+    assert destinations("k7/8/8/8/p7/7p/P7/K7 w - - 0 1", "a2")? == "a3" // no wrap around the board
+}
+
+test "pinned pieces stay on the line of the pin" {
+    assert destinations("4r2k/8/8/8/8/8/4N3/4K3 w - - 0 1", "e2")? == ""
+    assert destinations("4r2k/8/8/8/8/8/4R3/4K3 w - - 0 1", "e2")? == "e3 e4 e5 e6 e7 e8"
+    assert destinations("7k/8/8/8/7b/8/5P2/4K3 w - - 0 1", "f2")? == ""
+}
+
+test "a check must be answered" {
+    let fen = "4r2k/8/8/8/8/8/3P1P2/3QK2B w - - 0 1"
+    assert bchess.Position.from_fen(fen)?.in_check()
+    assert destinations(fen, "e1")? == "f1"
+    assert destinations(fen, "d1")? == "e2" // blocks
+    assert destinations(fen, "h1")? == "e4"
+    assert destinations(fen, "d2")? == ""
+    // Only the king can answer a double check.
+    assert destinations("4r2k/8/8/8/8/3n4/8/R2QK3 w - - 0 1", "d1")? == ""
+    assert destinations("4r2k/8/8/8/8/3n4/8/R2QK3 w - - 0 1", "e1")? == "f1 d2"
+}
+
+test "a move can discover check" {
+    let position = bchess.Position.from_fen("4k3/8/8/8/8/8/4N3/K3R3 w - - 0 1")?
+    assert !position.in_check()
+    position.make(uci("e2c3")?)?
+    assert position.in_check()
+}
+
+test "castling moves the king and the rook" {
+    let white = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 3 9"
+    assert after(white, "e1g1")? == "r3k2r/8/8/8/8/8/8/R4RK1 b kq - 4 9"
+    assert after(white, "e1c1")? == "r3k2r/8/8/8/8/8/8/2KR3R b kq - 4 9"
+    let black = "r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 3 9"
+    assert after(black, "e8g8")? == "r4rk1/8/8/8/8/8/8/R3K2R w KQ - 4 10"
+    assert after(black, "e8c8")? == "2kr3r/8/8/8/8/8/8/R3K2R w KQ - 4 10"
+}
+
+test "castling needs the right, an empty path and safe squares" {
+    let kingside = uci("e1g1")?
+    let queenside = uci("e1c1")?
+    assert is_illegal("4k3/8/8/8/8/8/8/R3K2R w Q - 0 1", kingside)?
+    assert is_illegal("4k3/8/8/8/8/8/8/R3K2R w K - 0 1", queenside)?
+    assert is_illegal("r3k2r/8/8/8/8/8/8/4K3 b q - 0 1", uci("e8g8")?)?
+    assert is_illegal("r3k2r/8/8/8/8/8/8/4K3 b k - 0 1", uci("e8c8")?)?
+    for back_rank in ["R3KB1R", "R3K1NR"] {
+        assert is_illegal("4k3/8/8/8/8/8/8/$back_rank w KQ - 0 1", kingside)?
+    }
+    for back_rank in ["RN2K2R", "R1B1K2R", "R2QK2R"] {
+        assert is_illegal("4k3/8/8/8/8/8/8/$back_rank w KQ - 0 1", queenside)?
+    }
+    for attacker in ["4r3", "5r2", "6r1"] {
+        assert is_illegal("1k6/8/8/8/8/$attacker/8/R3K2R w KQ - 0 1", kingside)?
+    }
+    for attacker in ["4r3", "3r4", "2r5"] {
+        assert is_illegal("1k6/8/8/8/8/$attacker/8/R3K2R w KQ - 0 1", queenside)?
+    }
+    // Only the rook crosses b1.
+    assert after("1k6/8/8/8/8/1r6/8/R3K2R w KQ - 0 1", "e1c1")? == "1k6/8/8/8/8/1r6/8/2KR3R b - - 1 1"
+}
+
+test "castling rights go when a king or rook moves or a rook is captured" {
+    let fen = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1"
+    assert after(fen, "e1e2")? == "r3k2r/8/8/8/8/8/4K3/R6R b kq - 1 1"
+    assert after(fen, "a1a2 e8e7")? == "r6r/4k3/8/8/8/8/R7/4K2R w K - 2 2"
+    assert after(fen, "h1h2 a8a7")? == "4k2r/r7/8/8/8/8/7R/R3K3 w Qk - 2 2"
+    assert after(fen, "a1b1 h8g8")? == "r3k1r1/8/8/8/8/8/8/1R2K2R w Kq - 2 2"
+    assert after(fen, "a1a8")? == "R3k2r/8/8/8/8/8/8/4K2R b Kk - 0 1"
+    assert after(fen, "h1h8")? == "r3k2R/8/8/8/8/8/8/R3K3 b Qq - 0 1"
+}
+
+test "en passant captures the pawn beside it, at once or never" {
+    let fen = "4k3/3p4/8/4P3/3p4/8/2P5/4K3 b - - 5 9"
+    assert after(fen, "d7d5")? == "4k3/8/8/3pP3/3p4/8/2P5/4K3 w - d6 0 10"
+    assert after(fen, "d7d5 e5d6")? == "4k3/8/3P4/8/3p4/8/2P5/4K3 b - - 0 10"
+    assert after(fen, "d7d5 c2c4 d4c3")? == "4k3/8/8/3pP3/8/2p5/8/4K3 w - - 0 11"
+    assert is_illegal(after(fen, "d7d5 e1e2 e8e7")?, uci("e5d6")?)?
+}
+
+test "a double push without a legal en passant capture leaves no square" {
+    assert after("4k3/8/8/8/8/8/4P3/4K3 w - - 0 1", "e2e4")? == "4k3/8/8/8/4P3/8/8/4K3 b - - 0 1"
+    // The capturing pawn would be pinned.
+    assert after("3k4/8/8/8/3p4/8/4P3/3RK3 w - - 0 1", "e2e4")? == "3k4/8/8/8/3pP3/8/8/3RK3 b - - 0 1"
+}
+
+test "pawns promote to four piece types" {
+    let fen = "3n3k/4P3/8/8/8/8/8/K7 w - - 7 1"
+    assert destinations(fen, "e7")? == "d8 d8 d8 d8 e8 e8 e8 e8"
+    let choices: [bchess.PieceType; 4] = [.Queen, .Rook, .Bishop, .Knight]
+    for i in 0..4 {
+        let position = bchess.Position.from_fen(fen)?
+        position.make(bchess.Move { promotion: .Some(choices[i]), ..uci("e7e8")? })?
+        assert position.piece_at(bchess.Square.from_name("e8")?) == .Some(bchess.Piece { color: .White, piece_type: choices[i] })
+        assert position.halfmove_clock() == 0
+    }
+    assert is_illegal(fen, uci("e7e8")?)?
+    assert is_illegal(fen, bchess.Move { promotion: .Some(.King), ..uci("e7e8")? })?
+    assert is_illegal(fen, bchess.Move { promotion: .Some(.Pawn), ..uci("e7e8")? })?
+    assert is_illegal(fen, uci("a1a2q")?)?
+}
+
+test "illegal moves leave the position unchanged" {
+    for name in ["e2e5", "e7e5", "e4e5", "a1a3", "e1g1", "e2e2"] {
+        assert is_illegal(INITIAL, uci(name)?)?
+    }
+}
+
+test "counters stop at their maximum" {
+    let fen = "4k3/8/8/8/8/8/8/4K3 b - - 4294967295 4294967295"
+    assert after(fen, "e8e7")? == "8/4k3/8/8/8/8/8/4K3 w - - 4294967295 4294967295"
+}
+
+test "making a move on a copy leaves the original alone" {
+    let original = bchess.Position.initial()
+    let copy = original
+    copy.make(uci("e2e4")?)?
+    assert copy != original
+    assert original == bchess.Position.initial()
+}
+
+// Published counts: https://www.chessprogramming.org/Perft_Results
+
+fn perft(fen: str, depth: u32) -> u64 fails { bchess.FenError } { bchess.Position.from_fen(fen)?.perft(depth) }
+
+test "perft of the initial position" {
+    assert perft(INITIAL, 0)? == 1
+    assert perft(INITIAL, 4)? == 197281
+}
+
+test "perft of position 2" {
+    assert perft(KIWIPETE, 3)? == 97862
+}
+
+test "perft of position 3" {
+    assert perft(POSITION_3, 4)? == 43238
+}
+
+test "perft of position 4" {
+    assert perft(POSITION_4, 3)? == 9467
+}
+
+test "perft of position 5" {
+    assert perft(POSITION_5, 3)? == 62379
+}
+
+test "perft of position 6" {
+    assert perft(POSITION_6, 3)? == 89890
+}
+
+// Positions that stress one rule each, with counts from Stockfish.
+
+test "perft around en passant" {
+    assert perft("3k4/3p4/8/K1P4r/8/8/8/8 b - - 0 1", 5)? == 185429 // exposes the king on the rank
+    assert perft("8/5bk1/8/2Pp4/8/1K6/8/8 w - d6 0 1", 5)? == 62297 // and on the diagonal
+    assert perft("8/8/1k6/2b5/2pP4/8/5K2/8 b - d3 0 1", 5)? == 206379 // gives check
+}
+
+test "perft around castling" {
+    assert perft("5k2/8/8/8/8/8/8/4K2R w K - 0 1", 5)? == 120330 // gives check
+    assert perft("3k4/8/8/8/8/8/8/R3K3 w Q - 0 1", 5)? == 141077
+    assert perft("r3k2r/1b4bq/8/8/8/8/7B/R3K2R w KQkq - 0 1", 3)? == 27826 // rooks get captured
+    assert perft("r3k2r/8/3Q4/8/8/5q2/8/R3K2R b KQkq - 0 1", 3)? == 50509 // squares are attacked
+}
+
+test "perft around promotion" {
+    assert perft("2K2r2/4P3/8/8/8/8/8/3k4 w - - 0 1", 4)? == 19174 // answers a check
+    assert perft("4k3/1P6/8/8/8/8/K7/8 w - - 0 1", 5)? == 38983 // gives check
+    assert perft("8/P1k5/K7/8/8/8/8/8 w - - 0 1", 6)? == 92683 // promotes to a lesser piece
+    assert perft("r2q1rk1/pP1p2pp/Q4n2/bbp1p3/Np6/1B3NBn/pPPP1PPP/R3K2R b KQ - 0 1", 3)? == 9467 // position 4 for Black
+}
+
+test "perft around discovered check, stalemate and checkmate" {
+    assert perft("8/8/1P2K3/8/2n5/1q6/8/5k2 b - - 0 1", 4)? == 31961
+    assert perft("K1k5/8/P7/8/8/8/8/8 w - - 0 1", 6)? == 2217
+    assert perft("8/k1P5/8/1K6/8/8/8/8 w - - 0 1", 6)? == 43261
+    assert perft("8/8/2k5/5q2/5n2/8/5K2/8 b - - 0 1", 4)? == 23527
+}
+
+// Games
+
+/// A game from the FEN after playing moves such as "e2e4 e7e5".
+fn game(fen: str, moves: str) -> bchess.Game fails { bchess.FenError, bchess.IllegalMove, bchess.GameOver, bchess.InvalidNotation } {
+    let game = bchess.Game.new(bchess.Position.from_fen(fen)?)
+    for name in moves.split(" ") { game.make(uci(name)?)? }
+    game
+}
+
+fn result(fen: str) -> bchess.GameResult fails { bchess.FenError } {
+    bchess.Game.new(bchess.Position.from_fen(fen)?).result()
+}
+
+fn is_over(mut game: bchess.Game, move_: bchess.Move) -> bool {
+    game.make(move_) catch {
+        bchess.GameOver => return true,
+        bchess.IllegalMove => return false,
+    }
+    false
+}
+
+test "a game makes and unmakes moves" {
+    let game = game(INITIAL, "e2e4 e7e5 g1f3")?
+    assert game.result() == .Ongoing
+    assert game.position().to_fen() == "rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2"
+    game.unmake()?
+    assert game.position().to_fen() == "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2"
+    game.unmake()?
+    game.unmake()?
+    assert game.position() == bchess.Position.initial()
+    assert (try game.unmake()).is_err()
+    assert game.position() == bchess.Position.initial()
+}
+
+test "castling, en passant and promotion can be unmade" {
+    let game = bchess.Game.new(bchess.Position.from_fen("1n2k2r/P2p4/8/4P3/8/8/8/R3K3 b Qk - 0 1")?)
+    let earlier: Vec<bchess.Position> = []
+    for name in ["d7d5", "e5d6", "e8g8", "a7b8q", "g8h7", "e1c1"] {
+        earlier.push(game.position())
+        game.make(uci(name)?)?
+    }
+    assert game.position().to_fen() == "1Q3r2/7k/3P4/8/8/8/8/2KR4 b - - 2 4"
+    while !earlier.is_empty() {
+        game.unmake()?
+        assert game.position() == earlier.pop()?
+    }
+}
+
+test "an illegal move leaves the game unchanged" {
+    let game = game(INITIAL, "e2e4")?
+    let before = game.position()
+    assert !is_over(mut game, uci("e4e5")?)
+    assert game.position() == before
+    game.unmake()?
+    assert game.position() == bchess.Position.initial()
+}
+
+test "checkmate ends the game until it is unmade" {
+    let mated = game(INITIAL, "f2f3 e7e5 g2g4 d8h4")?
+    assert mated.result() == .Checkmate(.Black)
+    assert is_over(mut mated, uci("a2a3")?)
+    mated.unmake()?
+    assert mated.result() == .Ongoing
+    mated.make(uci("d8h4")?)?
+    assert mated.result() == .Checkmate(.Black)
+    assert game(INITIAL, "e2e4 e7e5 d1h5 b8c6 f1c4 g8f6 h5f7")?.result() == .Checkmate(.White)
+}
+
+test "results can be printed" {
+    assert "${result(INITIAL)?}" == "GameResult.Ongoing"
+}
+
+test "check alone does not end the game" {
+    assert result("4r2k/8/8/8/8/8/8/R3K3 w - - 0 1")? == .Ongoing
+}
+
+test "stalemate" {
+    let game = game("7k/8/5KQ1/8/8/8/8/8 w - - 0 1", "g6f7")?
+    assert game.result() == .Draw(.Stalemate)
+    assert is_over(mut game, uci("h8h7")?)
+    assert result("8/8/8/8/8/5kq1/8/7K w - - 0 1")? == .Draw(.Stalemate)
+}
+
+test "insufficient material" {
+    for board in [
+        "4k3/8/8/8/8/8/8/4K3",
+        "4k3/8/8/8/8/8/8/4K1N1",
+        "4k1n1/8/8/8/8/8/8/4K3",
+        "4k3/8/8/8/8/8/8/4KB2",
+        "4kb2/8/8/8/8/8/8/4K3",
+        "2b1k3/8/8/8/8/8/8/4KB2", // all on light squares
+        "4kb2/8/8/8/8/8/8/B1B1K3", // all on dark squares
+        "kB1B1B1B/B1B1B1B1/1B1B1B1B/B1B1B1B1/1B1B1B1B/B1B1B1B1/1B1B1B1B/B1B1B1BK", // on every dark square
+    ] {
+        assert result("$board w - - 0 1")? == .Draw(.InsufficientMaterial)
+    }
+}
+
+test "a capture can leave insufficient material" {
+    assert game("4k3/8/8/8/8/8/4r3/4K3 w - - 0 1", "e1e2")?.result() == .Draw(.InsufficientMaterial)
+}
+
+test "sufficient material" {
+    for board in [
+        "4k3/8/8/8/8/8/4P3/4K3",
+        "4k3/8/8/8/8/8/8/R3K3",
+        "4k3/8/8/8/8/8/8/3QK3",
+        "4k3/8/8/8/8/8/8/1N2K1N1",
+        "4k1n1/8/8/8/8/8/8/4K1N1",
+        "4k3/8/8/8/8/8/8/4KBN1",
+        "4k1n1/8/8/8/8/8/8/4KB2",
+        "4k3/8/8/8/8/8/8/2B1KB2", // bishops on both colors
+        "4kb2/8/8/8/8/8/8/4KB2",
+        "kBbB1B1B/B1B1B1B1/1B1B1B1B/B1B1B1B1/1B1B1B1B/B1B1B1B1/1B1B1B1B/B1B1B1BK",
+        "4k3/8/8/8/8/8/8/2B1KBN1",
+    ] {
+        assert result("$board w - - 0 1")? == .Ongoing
+    }
+}
+
+test "threefold repetition can be claimed, fivefold ends the game" {
+    // Each round returns to the initial position.
+    let round = "g1f3 g8f6 f3g1 f6g8"
+    let twice = game(INITIAL, round)?
+    assert !twice.can_claim_threefold_repetition()
+    let threefold = game(INITIAL, "$round $round")?
+    assert threefold.can_claim_threefold_repetition()
+    assert threefold.result() == .Ongoing
+    threefold.make(uci("e2e4")?)?
+    assert !threefold.can_claim_threefold_repetition()
+    let fourfold = game(INITIAL, "$round $round $round")?
+    assert fourfold.result() == .Ongoing
+    let fivefold = game(INITIAL, "$round $round $round $round")?
+    assert fivefold.result() == .Draw(.FivefoldRepetition)
+    assert !fivefold.can_claim_threefold_repetition()
+    assert is_over(mut fivefold, uci("e2e4")?)
+    fivefold.unmake()?
+    assert fivefold.result() == .Ongoing
+}
+
+test "repetition needs the same side to move" {
+    // White loses a move: d1-d2-e2-d1 against e8-d8-e8.
+    let moves = "d1d2 e8d8 d2e2 d8e8 e2d1"
+    assert !game("4k3/7p/8/8/8/8/7P/3K4 w - - 0 1", "$moves e8d8 d1d2 d8e8 d2d1")?.can_claim_threefold_repetition()
+}
+
+test "repetition needs the same castling rights" {
+    let fen = "r3k3/8/8/8/8/8/8/R3K3 w Qq - 0 1"
+    let round = "a1b1 a8b8 b1a1 b8a8"
+    assert !game(fen, "$round $round")?.can_claim_threefold_repetition()
+    assert game(fen, "$round $round $round")?.can_claim_threefold_repetition()
+}
+
+test "repetition needs the same en passant square" {
+    let fen = "4k3/3p4/8/4P3/8/8/8/4K3 b - - 0 1"
+    let round = "e1e2 e8e7 e2e1 e7e8"
+    assert !game(fen, "d7d5 $round $round")?.can_claim_threefold_repetition()
+    assert game(fen, "d7d5 $round $round $round")?.can_claim_threefold_repetition()
+}
+
+test "the 50-move rule can be claimed, the 75-move rule ends the game" {
+    let fen = "4k3/8/8/8/8/8/8/R3K3 w - -"
+    assert !game("$fen 98 80", "a1a2")?.can_claim_fifty_move_rule()
+    let fifty = game("$fen 99 80", "a1a2")?
+    assert fifty.can_claim_fifty_move_rule()
+    assert fifty.result() == .Ongoing
+    assert game("$fen 148 99", "a1a2")?.result() == .Ongoing
+    let seventy_five = game("$fen 149 99", "a1a2")?
+    assert seventy_five.result() == .Draw(.SeventyFiveMoveRule)
+    assert !seventy_five.can_claim_fifty_move_rule()
+    assert is_over(mut seventy_five, uci("e8e7")?)
+}
+
+test "insufficient material is reported before the 75-move rule" {
+    assert result("4k3/8/8/8/8/8/8/4K3 w - - 150 99")? == .Draw(.InsufficientMaterial)
+}
+
+test "checkmate comes before the 75-move rule" {
+    assert game("7k/8/6K1/8/8/8/8/R7 w - - 149 99", "a1a8")?.result() == .Checkmate(.White)
+}
+
+// Notation
+
+fn san(fen: str, move_: str) -> str fails { bchess.FenError, bchess.IllegalMove, bchess.InvalidNotation } {
+    bchess.Position.from_fen(fen)?.to_san(uci(move_)?)?
+}
+
+test "square names" {
+    for i in 0..64 {
+        let square = bchess.Square(i.to_u8())
+        assert bchess.Square.from_name(square.name())? == square
+    }
+    assert bchess.Square.from_name("a1")? == 0
+    assert bchess.Square.from_name("e4")? == 28
+    assert bchess.Square.from_name("h8")? == 63
+    for name in ["", "e", "e44", "i1", "a0", "a9", "E4", "4e", "é", " e4"] {
+        assert (try bchess.Square.from_name(name)).is_err()
+    }
+}
+
+test "UCI moves" {
+    assert uci("e2e4")? == bchess.Move { from: 12, to: 28 }
+    assert uci("a7b8n")? == bchess.Move { from: 48, to: 57, promotion: .Some(.Knight) }
+    for text in ["e2e4", "e1g1", "a7a8q", "a7a8r", "h2h1b", "h2h1n"] {
+        assert uci(text)?.to_uci() == text
+    }
+    for text in [
+        "", "e2", "e2e", "0000", "e2e9", "i2e4", "e2-e4", "E2E4", "e2e4 ", "e2e4qq",
+        "e7e8k", "e7e8p", "e7e8Q", "e7e8=", "O-O", "aé1", "e2eé", "e2e4é",
+    ] {
+        assert (try bchess.Move.from_uci(text)).is_err()
+    }
+}
+
+test "SAN of plain moves and captures" {
+    let fen = "rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2"
+    assert san(fen, "g1f3")? == "Nf3"
+    assert san(fen, "a2a4")? == "a4"
+    assert san(fen, "e4d5")? == "exd5"
+    assert san(fen, "e1e2")? == "Ke2"
+    assert san(fen, "f1b5")? == "Bb5+"
+    assert san("4k3/8/8/3p4/8/8/8/3RK3 w - - 0 1", "d1d5")? == "Rxd5"
+    assert san("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1", "e5d6")? == "exd6"
+}
+
+test "SAN of castling" {
+    let fen = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1"
+    assert san(fen, "e1g1")? == "O-O"
+    assert san(fen, "e1c1")? == "O-O-O"
+    assert san(fen, "e1d1")? == "Kd1"
+    assert san("5k2/8/8/8/8/8/8/4K2R w K - 0 1", "e1g1")? == "O-O+"
+    assert san("4k3/8/8/8/8/8/8/R4K2 w - - 0 1", "f1g1")? == "Kg1"
+}
+
+test "SAN of promotions" {
+    let fen = "3n3k/4P3/8/8/8/8/8/K7 w - - 0 1"
+    assert san(fen, "e7e8q")? == "e8=Q+"
+    assert san(fen, "e7e8n")? == "e8=N"
+    assert san(fen, "e7d8r")? == "exd8=R+"
+    assert san(fen, "e7d8b")? == "exd8=B"
+}
+
+test "SAN of checkmate" {
+    assert san("rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2", "d8h4")? == "Qh4#"
+    assert san("7k/8/5KQ1/8/8/8/8/8 w - - 0 1", "g6f7")? == "Qf7" // stalemate has no suffix
+}
+
+test "SAN names as much of the origin as needed" {
+    // The file first, then the rank, then both.
+    assert san("7k/8/8/8/8/8/8/KN3N2 w - - 0 1", "b1d2")? == "Nbd2"
+    assert san("7k/8/8/8/8/1N6/8/KN6 w - - 0 1", "b1d2")? == "N1d2"
+    assert san("1k6/8/8/8/4Q2Q/8/8/K6Q w - - 0 1", "h4e1")? == "Qh4e1"
+    assert san("7k/8/8/8/8/5N2/8/KN6 w - - 0 1", "b1d2")? == "Nbd2" // neither shared
+    assert san("7k/8/8/8/8/5N2/8/KNB5 w - - 0 1", "b1d2")? == "Nbd2" // a bishop gets there too
+    assert san("4k3/8/8/8/1b6/2N5/8/4K1N1 w - - 0 1", "g1e2")? == "Ne2" // the other is pinned
+    assert san("7k/8/8/8/8/8/3n4/KN3N2 w - - 0 1", "f1d2")? == "Nfxd2"
+}
+
+test "SAN of an illegal move fails" {
+    assert (try bchess.Position.initial().to_san(uci("e2e5")?)).is_err()
+    assert (try bchess.Position.initial().to_san(uci("e4e5")?)).is_err()
+}
+
+test "a whole game in SAN" {
+    // Morphy v Duke of Brunswick and Count Isouard, Paris 1858.
+    let position = bchess.Position.initial()
+    for expected in [
+        "e4", "e5", "Nf3", "d6", "d4", "Bg4", "dxe5", "Bxf3", "Qxf3", "dxe5", "Bc4", "Nf6",
+        "Qb3", "Qe7", "Nc3", "c6", "Bg5", "b5", "Nxb5", "cxb5", "Bxb5+", "Nbd7", "O-O-O", "Rd8",
+        "Rxd7", "Rxd7", "Rd1", "Qe6", "Bxd7+", "Nxd7", "Qb8+", "Nxb8", "Rd8#",
+    ] {
+        let matches: Vec<bchess.Move> = []
+        for move_ in position.legal_moves() {
+            if position.to_san(move_)? == expected { matches.push(move_) }
+        }
+        assert matches.len() == 1
+        position.make(matches[0])?
+    }
+    assert position.to_fen() == "1n1Rkb1r/p4ppp/4q3/4p1B1/4P3/8/PPP2PPP/2K5 b k - 1 17"
+}
+
+// Whole-library checks
+
+test "every move has its own SAN, and every position survives a FEN round trip" {
+    for fen in [
+        KIWIPETE,
+        POSITION_4,
+        POSITION_5,
+        "1k6/8/8/8/4Q2Q/8/8/K6Q w - - 0 1",
+    ] {
+        let start = bchess.Position.from_fen(fen)?
+        for first in start.legal_moves() {
+            let position = start
+            position.make(first)?
+            assert bchess.Position.from_fen(position.to_fen())? == position
+            let names: Set<str> = Set.new()
+            for move_ in position.legal_moves() {
+                assert uci(move_.to_uci())? == move_
+                assert names.insert(position.to_san(move_)?)
+            }
+        }
+    }
+}
+
+test "a damaged FEN is rejected or read as a valid position" {
+    let fen = "rnbqkbnr/ppp1p1pp/8/3pPp2/8/8/PPPP1PPP/RNBQKBNR w KQkq f6 0 3"
+    let accepted: u64 = 0
+    for i in 0..fen.len() {
+        // Replaces or, with "", deletes one character.
+        for change in ["", " ", "/", "-", "0", "1", "2", "6", "8", "9", "K", "k", "P", "p", "Q", "q", "a", "h", "w", "b", "é"] {
+            let damaged = "${fen[0..i]}$change${fen[i + 1..fen.len()]}"
+            if (try bchess.Position.from_fen(damaged)) is .Ok(position) {
+                assert bchess.Position.from_fen(position.to_fen())? == position
+                assert !position.legal_moves().is_empty()
+                accepted += 1
+            }
+        }
+    }
+    assert accepted > 0
+}

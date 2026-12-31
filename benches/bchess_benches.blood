@@ -1,0 +1,42 @@
+// Run with `blood bench`. Every benchmark uses Kiwipete, a busy middlegame position.
+namespace benches
+
+const KIWIPETE: str = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1"
+
+/// Traps on a broken parser, so it cannot pass for a fast benchmark.
+fn kiwipete() -> bchess.Position {
+    let parsed = try bchess.Position.from_fen(KIWIPETE)
+    assert parsed.is_ok()
+    parsed.ok() ?? bchess.Position.initial()
+}
+
+pub fn bench_legal_moves(mut b: std.perf.Bencher) -> u64 {
+    let position = kiwipete()
+    let total: u64 = 0
+    while b.step() { total += position.legal_moves().len() }
+    total
+}
+
+/// 97862 positions per run.
+pub fn bench_perft_3(mut b: std.perf.Bencher) -> u64 {
+    let position = kiwipete()
+    let total: u64 = 0
+    while b.step() { total += position.perft(3) }
+    total
+}
+
+pub fn bench_from_fen(mut b: std.perf.Bencher) -> u64 {
+    let total: u64 = 0
+    while b.step() {
+        let .Some(position) = (try bchess.Position.from_fen(KIWIPETE)).ok() else { return 0 }
+        total += position.fullmove_number().to_u64()
+    }
+    total
+}
+
+pub fn bench_to_fen(mut b: std.perf.Bencher) -> u64 {
+    let position = kiwipete()
+    let total: u64 = 0
+    while b.step() { total += position.to_fen().len() }
+    total
+}
