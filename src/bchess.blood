@@ -992,6 +992,17 @@ priv fn read_tag(text: str, mut at: u64) -> (str, str) fails { InvalidPgn } {
 
 priv fn invalid_pgn(text: str, at: u64) -> InvalidPgn { InvalidPgn { line: text[0..at].count("\n") + 1 } }
 
+/// The start and the position after each move, so one more than `moves`.
+pub fn Pgn.positions(pgn: Pgn) -> Vec<Position> fails { IllegalMove } {
+    let position = pgn.start
+    let positions: Vec<Position> = [position]
+    for move_ in pgn.moves {
+        position.make(move_)?
+        positions.push(position)
+    }
+    positions
+}
+
 /// Writes the game in the standard form, with `?` for unknown standard tags.
 pub fn Pgn.to_text(pgn: Pgn) -> str fails { IllegalMove } {
     let text = ""

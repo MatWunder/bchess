@@ -39,7 +39,7 @@ game.unmake()?
 
 The function around this code needs `fails { bchess.InvalidNotation, bchess.IllegalMove, bchess.GameOver, NotFound }`.
 
-Use `Position` for a single position and `Game` to also take moves back and detect repetition. `blood map --sig 'bchess.*'` lists the API, and `blood show bchess.GameResult` shows one type in full.
+Use `Position` for a single position, `Game` to also take moves back and detect repetition and `Pgn` to read, write and step through recorded games. `blood map --sig 'bchess.*'` lists the API, and `blood show bchess.GameResult` shows one type in full.
 
 ## Good to know
 
