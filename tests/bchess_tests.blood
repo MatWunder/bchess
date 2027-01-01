@@ -743,21 +743,73 @@ test "SAN of an illegal move fails" {
     assert (try bchess.Position.initial().to_san(uci("e4e5")?)).is_err()
 }
 
-test "SAN is read only as it is written" {
-    let mate = bchess.Position.from_fen("rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2")?
-    assert mate.from_san("Qh4#")? == uci("d8h4")?
-    for text in ["", "Qh4", "Qh4+", "Qdh4#", "qh4#", "Qh4# ", "Qh4#!", "d8h4", "Qh5", "é"] {
-        assert (try mate.from_san(text)).is_err()
+/// Whether every text, separated by spaces, is read as the move.
+fn reads_as(fen: str, texts: str, move_: str) -> bool fails { bchess.FenError, bchess.InvalidNotation } {
+    let position = bchess.Position.from_fen(fen)?
+    let expected = uci(move_)?
+    for text in texts.split(" ") {
+        if !((try position.from_san(text)) is .Ok(found) && found == expected) { return false }
     }
-    let castling = bchess.Position.from_fen("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1")?
-    assert castling.from_san("O-O")? == uci("e1g1")?
-    for text in ["0-0", "o-o", "Kg1"] { assert (try castling.from_san(text)).is_err() }
-    let promotion = bchess.Position.from_fen("3n3k/4P3/8/8/8/8/8/K7 w - - 0 1")?
-    assert promotion.from_san("exd8=B")? == uci("e7d8b")?
-    for text in ["e8", "e8Q+", "e8=Q", "ed8=B"] { assert (try promotion.from_san(text)).is_err() }
-    let ambiguous = bchess.Position.from_fen("7k/8/8/8/8/8/8/KN3N2 w - - 0 1")?
-    assert ambiguous.from_san("Nbd2")? == uci("b1d2")?
-    for text in ["Nd2", "N1d2", "Nb1d2"] { assert (try ambiguous.from_san(text)).is_err() }
+    true
+}
+
+fn is_no_san(fen: str, text: str) -> bool fails { bchess.FenError } {
+    (try bchess.Position.from_fen(fen)?.from_san(text)).is_err()
+}
+
+test "SAN is read with a missing or wrong check sign" {
+    let mate = "rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2"
+    assert reads_as(mate, "Qh4# Qh4+ Qh4", "d8h4")?
+    assert reads_as(INITIAL, "Nf3 Nf3+ Nf3#", "g1f3")?
+    for text in ["", "+", "#", "Qh4++", "Qh4+#", "Qh4#!", "Qh4!", "Qh4# ", " Qh4", "qh4", "d8h4", "Qh5", "h4", "é", "Qh4é"] {
+        assert is_no_san(mate, text)?
+    }
+}
+
+test "SAN is read with an unnecessary origin, for pieces only" {
+    assert reads_as(INITIAL, "Nf3 Ngf3 N1f3 Ng1f3", "g1f3")?
+    assert reads_as("4k3/8/8/8/1b6/2N5/8/4K1N1 w - - 0 1", "Ne2 Nge2", "g1e2")? // the other is pinned
+    for text in ["Nbf3", "N2f3", "Nb1f3", "N1gf3", "e2e4", "ee4", "Pe4"] { assert is_no_san(INITIAL, text)? }
+}
+
+test "SAN is read without the capture sign" {
+    assert reads_as("4k3/8/8/3p4/8/8/8/3RK3 w - - 0 1", "Rxd5 Rd5 Rdxd5 Rd1d5", "d1d5")?
+    assert reads_as("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1", "exd6 ed6", "e5d6")? // en passant
+    for text in ["Nxf3", "exe4", "xe4"] { assert is_no_san(INITIAL, text)? } // nothing to capture
+    // A pawn capture always names its file.
+    let pawns = "rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2"
+    for text in ["d5", "xd5", "e4xd5"] { assert is_no_san(pawns, text)? }
+}
+
+test "SAN tells pawns from bishops by case" {
+    let fen = "4k3/8/8/8/8/2n5/1P1B4/4K3 w - - 0 1"
+    assert reads_as(fen, "bxc3 bc3", "b2c3")?
+    assert reads_as(fen, "Bxc3 Bc3", "d2c3")?
+}
+
+test "SAN is read without the promotion sign" {
+    let fen = "3n3k/4P3/8/8/8/8/8/K7 w - - 0 1"
+    assert reads_as(fen, "e8=Q+ e8=Q e8Q e8Q+", "e7e8q")?
+    assert reads_as(fen, "exd8=B exd8B ed8=B ed8B", "e7d8b")?
+    for text in ["e8", "e8=", "e8=q", "e8q", "e8=K", "e8==Q", "d8=Q"] { assert is_no_san(fen, text)? }
+}
+
+test "SAN castling is read with letters or zeros" {
+    let fen = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1"
+    assert reads_as(fen, "O-O 0-0 0-0+", "e1g1")?
+    assert reads_as(fen, "O-O-O 0-0-0", "e1c1")?
+    for text in ["o-o", "O-0", "OO", "Kg1", "Kc1"] { assert is_no_san(fen, text)? }
+}
+
+test "SAN that fits several moves is rejected" {
+    let knights = "7k/8/8/8/8/8/8/KN3N2 w - - 0 1"
+    assert reads_as(knights, "Nbd2 Nb1d2", "b1d2")?
+    for text in ["Nd2", "N1d2"] { assert is_no_san(knights, text)? }
+    let queens = "1k6/8/8/8/4Q2Q/8/8/K6Q w - - 0 1"
+    assert reads_as(queens, "Qh4e1", "h4e1")?
+    for text in ["Qe1", "Qhe1", "Q4e1"] { assert is_no_san(queens, text)? }
+    // The check sign does not help to tell them apart: only the knight on b1 discovers one.
+    assert is_no_san("7K/8/8/8/8/5N2/8/RN5k w - - 0 1", "Nd2+")?
 }
 
 test "a whole game in SAN" {
