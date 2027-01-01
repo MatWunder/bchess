@@ -838,6 +838,171 @@ test "a whole game in SAN" {
     assert position.to_fen() == "1n1Rkb1r/p4ppp/4q3/4p1B1/4P3/8/PPP2PPP/2K5 b k - 1 17"
 }
 
+// PGN
+
+const OPERA_GAME: str = """
+[Event "?"]
+[Site "Paris"]
+[Date "1858.??.??"]
+[Round "?"]
+[White "Morphy"]
+[Black "Duke of Brunswick and Count Isouard"]
+[Result "1-0"]
+[ECO "C41"]
+
+1. e4 e5 2. Nf3 d6 3. d4 Bg4 4. dxe5 Bxf3 5. Qxf3 dxe5 6. Bc4 Nf6 7. Qb3 Qe7 8.
+Nc3 c6 9. Bg5 b5 10. Nxb5 cxb5 11. Bxb5+ Nbd7 12. O-O-O Rd8 13. Rxd7 Rxd7 14.
+Rd1 Qe6 15. Bxd7+ Nxd7 16. Qb8+ Nxb8 17. Rd8# 1-0
+
+"""
+
+/// A PGN without tags.
+fn pgn(fen: str, moves: str, result: bchess.PgnResult) -> bchess.Pgn fails { bchess.FenError, bchess.InvalidNotation } {
+    let list: Vec<bchess.Move> = []
+    for name in moves.split(" ") { list.push(uci(name)?) }
+    bchess.Pgn { tags: [], start: bchess.Position.from_fen(fen)?, moves: list, result }
+}
+
+test "a played game can be written as PGN" {
+    let game = game(INITIAL, "f2f3 e7e5 g2g4 d8h4")?
+    let pgn = bchess.Pgn {
+        tags: [("Annotator", "Me"), ("White", "A \"B\" \\ C\nD"), ("FEN", "ignored")],
+        start: bchess.Position.initial(),
+        moves: game.moves().to_vec(),
+        result: .BlackWins,
+    }
+    assert pgn.to_text()? == """
+[Event "?"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "A \\"B\\" \\\\ C D"]
+[Black "?"]
+[Result "0-1"]
+[Annotator "Me"]
+
+1. f3 e5 2. g4 Qh4# 0-1
+
+"""
+}
+
+test "PGN of a game from another position" {
+    let fen = "4k3/8/8/8/8/8/4P3/4K3 b - - 0 30"
+    let text = pgn(fen, "e8e7 e2e4", .Draw)?.to_text()?
+    assert text.contains("[Result \"1/2-1/2\"]\n[SetUp \"1\"]\n[FEN \"$fen\"]\n\n30... Ke7 31. e4 1/2-1/2\n")
+}
+
+test "PGN of an illegal move fails" {
+    assert (try pgn(INITIAL, "e2e4 e2e4", .Unfinished)?.to_text()).is_err()
+}
+
+/// The only game of a PGN, written back.
+fn rewritten(text: str) -> str fails { bchess.InvalidPgn, bchess.IllegalMove } {
+    let games = bchess.Pgn.from_text(text)?
+    assert games.len() == 1
+    games[0].to_text()?
+}
+
+/// The line `from_text` fails on, or 0 if it does not fail.
+fn invalid_line(text: str) -> u64 {
+    if (try bchess.Pgn.from_text(text)) is .Err(error) { error.line } else { 0 }
+}
+
+test "PGN is written back as it was read" {
+    assert rewritten(OPERA_GAME)? == OPERA_GAME
+    for text in [
+        pgn(INITIAL, "e2e4 e7e5", .Unfinished)?.to_text()?,
+        pgn("4k3/8/8/8/8/8/4P3/4K3 b - - 0 30", "e8e7 e2e4", .Draw)?.to_text()?,
+    ] {
+        assert rewritten(text)? == text
+    }
+}
+
+test "PGN fields" {
+    let games = bchess.Pgn.from_text(OPERA_GAME)?
+    assert games[0].tags[4] == ("White", "Morphy")
+    assert games[0].start == bchess.Position.initial()
+    assert games[0].moves.len() == 33
+    assert games[0].result == .WhiteWins
+}
+
+test "PGN comments, variations, marks and odd spacing are skipped" {
+    let plain = pgn(INITIAL, "e2e4 e7e5 g1f3", .Draw)?.to_text()?
+    for moves in [
+        "1. e4 e5 2. Nf3",
+        "1.e4 e5 2.Nf3",
+        "e4 e5 Nf3",
+        "1. e4 1... e5 2. Nf3",
+        "1. e4! $1 e5?! $14 2. Nf3!!",
+        "1. e4$1 e5 !? 2. Nf3",
+        "1. e4 {[a] (b; \"1-0} e5 ; 2. d4 {\n2. Nf3",
+        "1. e4 (1. d4 d5 (1... Nf6 {)} 2. c4) 2. c4 1-0) e5 2. Nf3",
+        "1. e4{x}e5(1... c5)2. Nf3",
+        "\n% 1. d4 {\r\n1. e4\te5\r\n\r\n2. Nf3",
+        "\u{feff}1. e4 e5 2. Nf3",
+    ] {
+        assert rewritten("$moves 1/2-1/2")? == plain
+    }
+}
+
+test "PGN tags are unescaped" {
+    let tags = bchess.Pgn.from_text("[ A  \"x \\\"y\\\" \\\\ C:\\games ]é\" ]\n[B\"\"] *")?[0].tags.clone()
+    assert tags == [("A", "x \"y\" \\ C:\\games ]é"), ("B", "")]
+    assert bchess.Pgn.from_text("[A \"1\"] [B \"2\"] [B \"3\"] *")?[0].tags.len() == 3 // a repeated tag stays in its game
+}
+
+test "several PGN games in one text" {
+    assert bchess.Pgn.from_text("")?.is_empty()
+    assert bchess.Pgn.from_text(" {only a comment} \n")?.is_empty()
+    let games = bchess.Pgn.from_text("""
+[White "A"]
+1. e4 *
+[White "B"]
+[Result "0-1"]
+1. d4
+[White "C"]
+[White "D"]
+1. c4 1-0
+1-0
+""")?
+    assert games.len() == 5
+    assert games[0].result == .Unfinished && games[0].moves == [uci("e2e4")?]
+    assert games[1].result == .BlackWins && games[1].moves == [uci("d2d4")?] // the result is only in the tag
+    assert games[2].tags == [("White", "C")] && games[2].moves.is_empty()
+    assert games[3].tags == [("White", "D")] && games[3].result == .WhiteWins
+    assert games[4].tags.is_empty() && games[4].moves.is_empty()
+}
+
+test "PGN games can go on after an automatic draw" {
+    assert bchess.Pgn.from_text("[FEN \"4k3/8/8/8/8/8/8/4K3 w - - 0 1\"] 1. Ke2 Ke7 2. Kd1 1/2-1/2")?[0].moves.len() == 3
+}
+
+test "invalid PGN names the line" {
+    assert invalid_line("1. e4 e5\n2. Nf3 Nf6\n3. Ke3 *") == 3
+    assert invalid_line("[White \"A\"]\n\n1. e4 *\n\n1. e5 *") == 5
+    assert invalid_line("1. e4\n{never\nclosed") == 2
+    assert invalid_line("1. e4\n(1. d4 (1. c4)\n*") == 2 // where the variation opens
+    assert invalid_line("1. e4\ne5) *") == 2
+    assert invalid_line("\n[FEN \"nonsense\"] *") == 2
+    for text in ["[", "[]", "[A]", "[A \"", "[A \"b", "[A \"b\\", "[A \"b\"", "[A \"b\n\"]", "[A b]", "é", "1. e4 ]", "1. e4 }", "1. --", "1-1"] {
+        assert invalid_line(text) == 1
+    }
+}
+
+test "a damaged PGN never traps" {
+    let accepted: u64 = 0
+    for i in 0..OPERA_GAME.len() {
+        for change in ["", " ", "\"", "\\", "[", "]", "(", ")", "{", "}", ";", "%", "$", "1", ".", "\n", "é"] {
+            let damaged = "${OPERA_GAME[0..i]}$change${OPERA_GAME[i + 1..OPERA_GAME.len()]}"
+            if (try bchess.Pgn.from_text(damaged)) is .Ok(games) {
+                for game in games { assert (try game.to_text()).is_ok() }
+                accepted += 1
+            }
+        }
+    }
+    assert accepted > 0
+}
+
 // Whole-library checks
 
 test "every move has its own SAN, and every position survives a FEN round trip" {
