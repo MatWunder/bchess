@@ -1,4 +1,4 @@
-// The rules of standard chess, bottom up: pieces, squares, positions, attacks, moves, games, FEN, notation.
+// The rules of standard chess, bottom up: pieces, squares, positions, attacks, moves, games, FEN, notation, PGN.
 namespace bchess
 
 // Pieces
@@ -834,4 +834,88 @@ priv fn parse_square(text: str, at: u64) -> Square fails { InvalidNotation } {
     let rank = text.byte(at + 1)
     if file < 'a' || file > 'h' || rank < '1' || rank > '8' { fail InvalidNotation {} }
     Square((rank - '1') * 8 + (file - 'a'))
+}
+
+// PGN
+
+/// How a game ended, including by resignation or agreement.
+@derive(Copy, Eq, Show)
+pub enum PgnResult {
+    WhiteWins
+    BlackWins
+    Draw
+    Unfinished
+}
+
+priv fn PgnResult.text(result: PgnResult) -> str {
+    match result {
+        .WhiteWins => "1-0",
+        .BlackWins => "0-1",
+        .Draw => "1/2-1/2",
+        .Unfinished => "*",
+    }
+}
+
+/// One game of a PGN file.
+pub struct Pgn {
+    /// Names and values, without `Result`, `SetUp` and `FEN`: the other fields hold those.
+    pub tags: Vec<(str, str)>
+    pub start: Position
+    pub moves: Vec<Move>
+    pub result: PgnResult
+}
+
+/// Writes the game in the standard form, with `?` for unknown standard tags.
+pub fn Pgn.to_text(pgn: Pgn) -> str fails { IllegalMove } {
+    let text = ""
+    let is_initial = pgn.start == Position.initial()
+    let standard: Vec<str> = ["Event", "Site", "Date", "Round", "White", "Black", "Result", "SetUp", "FEN"]
+    for name in standard {
+        let value = match name {
+            "Result" => pgn.result.text(),
+            "SetUp" | "FEN" if is_initial => continue,
+            "SetUp" => "1",
+            "FEN" => pgn.start.to_fen(),
+            _ => if pgn.tags.find({ tag => tag.0 == name }) is .Some(tag) { tag.1 } else if name == "Date" { "????.??.??" } else { "?" },
+        }
+        push_tag(mut text, name, value)
+    }
+    for (name, value) in pgn.tags {
+        if !standard.contains(name) { push_tag(mut text, name, value) }
+    }
+
+    let words: Vec<str> = []
+    let position = pgn.start
+    for move_ in pgn.moves {
+        if position.side_to_move == .White {
+            words.push("${position.fullmove_number}.")
+        } else if words.is_empty() {
+            words.push("${position.fullmove_number}...")
+        }
+        words.push(position.to_san(move_)?)
+        position.make_unchecked(move_)
+    }
+    words.push(pgn.result.text())
+
+    // Lines stay below 80 characters.
+    let width: u64 = 80
+    for word in words {
+        if width + 1 + word.len() < 80 {
+            text.push(" ")
+            width += 1
+        } else {
+            text.push("\n")
+            width = 0
+        }
+        text.push(word)
+        width += word.len()
+    }
+    text.push("\n")
+    text
+}
+
+/// A value cannot contain a line break, so it becomes a space.
+priv fn push_tag(mut text: str, name: str, value: str) {
+    let escaped = value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ")
+    text.push("[$name \"$escaped\"]\n")
 }

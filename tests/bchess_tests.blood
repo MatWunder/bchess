@@ -838,6 +838,48 @@ test "a whole game in SAN" {
     assert position.to_fen() == "1n1Rkb1r/p4ppp/4q3/4p1B1/4P3/8/PPP2PPP/2K5 b k - 1 17"
 }
 
+// PGN
+
+/// A PGN without tags.
+fn pgn(fen: str, moves: str, result: bchess.PgnResult) -> bchess.Pgn fails { bchess.FenError, bchess.InvalidNotation } {
+    let list: Vec<bchess.Move> = []
+    for name in moves.split(" ") { list.push(uci(name)?) }
+    bchess.Pgn { tags: [], start: bchess.Position.from_fen(fen)?, moves: list, result }
+}
+
+test "a played game can be written as PGN" {
+    let game = game(INITIAL, "f2f3 e7e5 g2g4 d8h4")?
+    let pgn = bchess.Pgn {
+        tags: [("Annotator", "Me"), ("White", "A \"B\" \\ C\nD"), ("FEN", "ignored")],
+        start: bchess.Position.initial(),
+        moves: game.moves().to_vec(),
+        result: .BlackWins,
+    }
+    assert pgn.to_text()? == """
+[Event "?"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "A \\"B\\" \\\\ C D"]
+[Black "?"]
+[Result "0-1"]
+[Annotator "Me"]
+
+1. f3 e5 2. g4 Qh4# 0-1
+
+"""
+}
+
+test "PGN of a game from another position" {
+    let fen = "4k3/8/8/8/8/8/4P3/4K3 b - - 0 30"
+    let text = pgn(fen, "e8e7 e2e4", .Draw)?.to_text()?
+    assert text.contains("[Result \"1/2-1/2\"]\n[SetUp \"1\"]\n[FEN \"$fen\"]\n\n30... Ke7 31. e4 1/2-1/2\n")
+}
+
+test "PGN of an illegal move fails" {
+    assert (try pgn(INITIAL, "e2e4 e2e4", .Unfinished)?.to_text()).is_err()
+}
+
 // Whole-library checks
 
 test "every move has its own SAN, and every position survives a FEN round trip" {
