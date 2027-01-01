@@ -436,9 +436,11 @@ pub fn Game.position(game: Game) -> Position { game.positions[game.positions.len
 
 /// Plays a legal move, unless checkmate or an automatic draw has ended the game.
 pub fn Game.make(mut game: Game, move_: Move) fails { IllegalMove, GameOver } {
-    if game.result() != .Ongoing { fail GameOver {} }
     let next = game.position()
-    next.make(move_)?
+    let is_legal = (try next.make(move_)).is_ok()
+    // A legal move rules out checkmate and stalemate, so `result` and its move generation can wait.
+    if game.automatic_draw() is .Some(_) || !is_legal && game.result() != .Ongoing { fail GameOver {} }
+    if !is_legal { fail IllegalMove {} }
     game.positions.push(next)
 }
 
@@ -458,10 +460,16 @@ pub fn Game.result(game: Game) -> GameResult {
             .Draw(.Stalemate)
         }
     }
-    if has_insufficient_material(position.board) { return .Draw(.InsufficientMaterial) }
-    if game.repetitions() >= 5 { return .Draw(.FivefoldRepetition) }
-    if position.halfmove_clock >= 150 { return .Draw(.SeventyFiveMoveRule) }
-    .Ongoing
+    if game.automatic_draw() is .Some(reason) { .Draw(reason) } else { .Ongoing }
+}
+
+/// The draws that do not depend on the legal moves, so never stalemate.
+priv fn Game.automatic_draw(game: Game) -> Option<DrawReason> {
+    let position = game.position()
+    if has_insufficient_material(position.board) { return .Some(.InsufficientMaterial) }
+    if game.repetitions() >= 5 { return .Some(.FivefoldRepetition) }
+    if position.halfmove_clock >= 150 { return .Some(.SeventyFiveMoveRule) }
+    .None
 }
 
 /// Always false once the game is over.
