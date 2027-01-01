@@ -408,6 +408,7 @@ priv fn add_pawn_move(mut moves: Vec<Move>, from: Square, to: Square) {
 /// The current position and all earlier ones, for repetition and `unmake`.
 pub struct Game {
     priv positions: Vec<Position>
+    priv moves: Vec<Move>
 }
 
 @derive(Copy, Eq, Show)
@@ -430,9 +431,12 @@ pub enum DrawReason {
 @derive(Copy)
 pub struct GameOver {}
 
-pub fn Game.new(position: Position) -> Game { Game { positions: [position] } }
+pub fn Game.new(position: Position) -> Game { Game { positions: [position], moves: [] } }
 
 pub fn Game.position(game: Game) -> Position { game.positions[game.positions.len() - 1] }
+
+/// The moves played and not taken back.
+pub fn Game.moves(game: Game) -> [Move] { game.moves }
 
 /// Plays a legal move, unless checkmate or an automatic draw has ended the game.
 pub fn Game.make(mut game: Game, move_: Move) fails { IllegalMove, GameOver } {
@@ -442,11 +446,12 @@ pub fn Game.make(mut game: Game, move_: Move) fails { IllegalMove, GameOver } {
     if game.automatic_draw() is .Some(_) || !is_legal && game.result() != .Ongoing { fail GameOver {} }
     if !is_legal { fail IllegalMove {} }
     game.positions.push(next)
+    game.moves.push(move_)
 }
 
 /// Takes back the last move, or fails if there is none.
 pub fn Game.unmake(mut game: Game) fails { NotFound } {
-    if game.positions.len() == 1 { fail NotFound {} }
+    let _ = game.moves.pop()?
     let _ = game.positions.pop()?
 }
 

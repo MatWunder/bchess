@@ -514,6 +514,19 @@ test "a game makes and unmakes moves" {
     assert game.position() == bchess.Position.initial()
 }
 
+test "a game lists its moves" {
+    let game = game(INITIAL, "e2e4 e7e5 g1f3")?
+    assert !is_over(mut game, uci("e1e8")?) // an illegal move is not listed
+    assert game.moves().len() == 3
+    assert game.moves()[0] == uci("e2e4")? && game.moves()[2] == uci("g1f3")?
+    game.unmake()?
+    game.make(uci("b1c3")?)?
+    assert game.moves().len() == 3 && game.moves()[2] == uci("b1c3")?
+    for _ in 0..3 { game.unmake()? }
+    assert (try game.unmake()).is_err()
+    assert game.moves().is_empty()
+}
+
 test "castling, en passant and promotion can be unmade" {
     let game = bchess.Game.new(bchess.Position.from_fen("1n2k2r/P2p4/8/4P3/8/8/8/R3K3 b Qk - 0 1")?)
     let earlier: Vec<bchess.Position> = []
