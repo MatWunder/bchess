@@ -893,7 +893,9 @@ test "PGN of a game from another position" {
 }
 
 test "PGN of an illegal move fails" {
-    assert (try pgn(INITIAL, "e2e4 e2e4", .Unfinished)?.to_text()).is_err()
+    let pgn = pgn(INITIAL, "e2e4 e2e4", .Unfinished)?
+    assert (try pgn.to_text()).is_err()
+    assert (try pgn.positions()).is_err()
 }
 
 /// The only game of a PGN, written back.
@@ -924,6 +926,21 @@ test "PGN fields" {
     assert games[0].start == bchess.Position.initial()
     assert games[0].moves.len() == 33
     assert games[0].result == .WhiteWins
+}
+
+test "PGN positions" {
+    let games = bchess.Pgn.from_text("$OPERA_GAME\n[White \"Nobody\"]\n\n*")?
+    let positions = games[0].positions()?
+    assert positions.len() == games[0].moves.len() + 1
+    assert positions[0] == bchess.Position.initial()
+    assert positions[1].to_fen() == "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"
+    assert positions[33].to_fen() == "1n1Rkb1r/p4ppp/4q3/4p1B1/4P3/8/PPP2PPP/2K5 b k - 1 17"
+    assert games[1].positions()? == [bchess.Position.initial()]
+
+    let fen = "4k3/8/8/8/8/8/4P3/4K3 b - - 0 30"
+    let positions = pgn(fen, "e8e7 e2e4", .Draw)?.positions()?
+    assert positions[0].to_fen() == fen
+    assert positions[2].to_fen() == "8/4k3/8/8/4P3/8/8/4K3 b - - 0 31"
 }
 
 test "PGN comments, variations, marks and odd spacing are skipped" {
