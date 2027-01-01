@@ -992,6 +992,14 @@ priv fn read_tag(text: str, mut at: u64) -> (str, str) fails { InvalidPgn } {
 
 priv fn invalid_pgn(text: str, at: u64) -> InvalidPgn { InvalidPgn { line: text[0..at].count("\n") + 1 } }
 
+/// The value of a tag such as `White`, `.None` if it is missing.
+pub fn Pgn.tag(pgn: Pgn, name: str) -> Option<str> {
+    for (tag, value) in pgn.tags {
+        if tag == name { return .Some(value.clone()) }
+    }
+    .None
+}
+
 /// The start and the position after each move, so one more than `moves`.
 pub fn Pgn.positions(pgn: Pgn) -> Vec<Position> fails { IllegalMove } {
     let position = pgn.start
@@ -1014,7 +1022,7 @@ pub fn Pgn.to_text(pgn: Pgn) -> str fails { IllegalMove } {
             "SetUp" | "FEN" if is_initial => continue,
             "SetUp" => "1",
             "FEN" => pgn.start.to_fen(),
-            _ => if pgn.tags.find({ tag => tag.0 == name }) is .Some(tag) { tag.1 } else if name == "Date" { "????.??.??" } else { "?" },
+            _ => pgn.tag(name) ?? if name == "Date" { "????.??.??" } else { "?" },
         }
         push_tag(mut text, name, value)
     }

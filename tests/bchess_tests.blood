@@ -928,6 +928,15 @@ test "PGN fields" {
     assert games[0].result == .WhiteWins
 }
 
+test "PGN tags are found by name" {
+    let game = bchess.Pgn.from_text(OPERA_GAME)?[0]
+    assert game.tag("White") == .Some("Morphy")
+    assert game.tag("ECO") == .Some("C41")
+    assert game.tag("white") == .None
+    // `result` holds this one.
+    assert game.tag("Result") == .None
+}
+
 test "PGN positions" {
     let games = bchess.Pgn.from_text("$OPERA_GAME\n[White \"Nobody\"]\n\n*")?
     let positions = games[0].positions()?
