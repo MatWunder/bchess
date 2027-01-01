@@ -1,6 +1,6 @@
 # bchess
 
-A chess rules library without dependencies for [Blood](https://github.com/anomalyco/blood): legal moves, check, checkmate, draws, FEN, UCI, SAN and PGN. Everything but the engine.
+A dependency-free chess library for [Blood](https://github.com/anomalyco/blood): legal moves, check, checkmate, draws, FEN, UCI, SAN and PGN. Everything but the engine.
 
 ![The Opera Game played move by move to checkmate](misc/img/readme.gif)
 *Morphy's Opera Game, Paris 1858. The positions, move notation and checkmate come from bchess. The visuals do not.*
