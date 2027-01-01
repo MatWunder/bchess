@@ -8,7 +8,7 @@ A chess rules library without dependencies for [Blood](https://github.com/anomal
 ## Install
 
 ```sh
-blood pkg add github:MatWunder/bchess@v0.1.0
+blood pkg add github:MatWunder/bchess@v0.2.0
 ```
 
 **Made for Blood 0.0.30. Blood is pre-alpha, so other versions may not work and the API may still change.**
