@@ -79,3 +79,21 @@ pub fn bench_game(mut b: std.perf.Bencher) -> u64 {
     }
     total
 }
+
+/// Reads and writes Morphy's Opera Game.
+pub fn bench_pgn(mut b: std.perf.Bencher) -> u64 {
+    let moves = """
+e4 e5 Nf3 d6 d4 Bg4 dxe5 Bxf3 Qxf3 dxe5 Bc4 Nf6 Qb3 Qe7 Nc3 c6 Bg5 b5 Nxb5 cxb5 Bxb5+ Nbd7
+O-O-O Rd8 Rxd7 Rxd7 Rd1 Qe6 Bxd7+ Nxd7 Qb8+ Nxb8 Rd8# 1-0
+"""
+    let total: u64 = 0
+    while b.step() {
+        if (try bchess.Pgn.from_text(moves)) is .Ok(games) {
+            for game in games {
+                if (try game.to_text()) is .Ok(text) { total += text.len() }
+            }
+        }
+    }
+    assert total > 0
+    total
+}
