@@ -135,7 +135,6 @@ priv const DIAGONAL_STEPS: [(i8, i8); 4] = [(1, 1), (1, -1), (-1, -1), (-1, 1)]
 priv const STRAIGHT_STEPS: [(i8, i8); 4] = [(0, 1), (1, 0), (0, -1), (-1, 0)]
 priv const ALL_STEPS: [(i8, i8); 8] = [(1, 1), (1, -1), (-1, -1), (-1, 1), (0, 1), (1, 0), (0, -1), (-1, 0)]
 
-/// The direction pawns move in.
 priv fn Color.forward(color: Color) -> i8 {
     match color {
         .White => 1,
@@ -170,7 +169,7 @@ priv fn is_attacked_along(board: [Option<Piece>; 64], square: Square, by: Color,
     false
 }
 
-/// Whether color `by` attacks `square`. Looks outward from the square, not at every piece.
+/// Looks outward from the square instead of checking every enemy piece.
 priv fn is_attacked(board: [Option<Piece>; 64], square: Square, by: Color) -> bool {
     for (files, ranks) in KNIGHT_STEPS {
         if has_piece_at_step(board, square, files, ranks, Piece { color: by, piece_type: .Knight }) { return true }
@@ -629,18 +628,18 @@ priv fn piece_from_letter(letter: u8) -> Option<Piece> {
 
 priv fn PieceType.letter(piece_type: PieceType) -> str {
     match piece_type {
-        .Pawn => "p",
-        .Knight => "n",
-        .Bishop => "b",
-        .Rook => "r",
-        .Queen => "q",
-        .King => "k",
+        .Pawn => "P",
+        .Knight => "N",
+        .Bishop => "B",
+        .Rook => "R",
+        .Queen => "Q",
+        .King => "K",
     }
 }
 
 priv fn piece_letter(piece: Piece) -> str {
     let letter = piece.piece_type.letter()
-    if piece.color == .White { std.text.ascii_upper_str(letter) } else { letter }
+    if piece.color == .White { letter } else { std.text.ascii_lower_str(letter) }
 }
 
 priv fn parse_castling_rights(text: str, board: [Option<Piece>; 64]) -> CastlingRights fails { FenError } {
@@ -692,7 +691,7 @@ priv fn parse_counter(text: str) -> Option<u32> {
 
 // Notation
 
-/// The text is not a square, a UCI move or the SAN of a legal move.
+/// The text is not a square, a UCI move or the SAN of exactly one legal move.
 @derive(Copy)
 pub struct InvalidNotation {}
 
@@ -724,7 +723,7 @@ pub fn Move.from_uci(text: str) -> Move fails { InvalidNotation } {
 }
 
 pub fn Move.to_uci(move_: Move) -> str {
-    let promotion = if move_.promotion is .Some(piece_type) { piece_type.letter() } else { "" }
+    let promotion = if move_.promotion is .Some(piece_type) { std.text.ascii_lower_str(piece_type.letter()) } else { "" }
     "${move_.from.name()}${move_.to.name()}$promotion"
 }
 
@@ -732,26 +731,12 @@ pub fn Move.to_uci(move_: Move) -> str {
 pub fn Position.to_san(position: Position, move_: Move) -> str fails { IllegalMove } {
     let moves = position.legal_moves()
     if !moves.contains(move_) { fail IllegalMove {} }
-    san_text(position, moves, move_)
-}
-
-/// Reads the SAN of a legal move, spelled exactly as `to_san` writes it.
-pub fn Position.from_san(position: Position, text: str) -> Move fails { InvalidNotation } {
-    let moves = position.legal_moves()
-    for move_ in moves {
-        if san_text(position, moves, move_) == text { return move_ }
-    }
-    fail InvalidNotation {}
-}
-
-/// `moves` are all legal moves, and `move_` is one of them.
-priv fn san_text(position: Position, moves: Vec<Move>, move_: Move) -> str {
     let after = position
     after.make_unchecked(move_)
     let check = if !after.in_check() { "" } else if after.legal_moves().is_empty() { "#" } else { "+" }
 
     let Move { from, to, promotion } = move_
-    let .Some(piece) = position.board[from] else { return "" }
+    let .Some(piece) = position.board[from] else { fail IllegalMove {} }
     if piece.piece_type == .King && from.file() == 4 {
         if to.file() == 6 { return "O-O$check" }
         if to.file() == 2 { return "O-O-O$check" }
@@ -759,13 +744,56 @@ priv fn san_text(position: Position, moves: Vec<Move>, move_: Move) -> str {
     let target = to.name()
     if piece.piece_type == .Pawn {
         let capture = if from.file() != to.file() { "${from.name()[0..1]}x" } else { "" }
-        let choice = if promotion is .Some(piece_type) { "=${std.text.ascii_upper_str(piece_type.letter())}" } else { "" }
+        let choice = if promotion is .Some(piece_type) { "=${piece_type.letter()}" } else { "" }
         return "$capture$target$choice$check"
     }
-    let letter = std.text.ascii_upper_str(piece.piece_type.letter())
+    let letter = piece.piece_type.letter()
     let origin = san_origin(position, moves, move_)
     let capture = if position.board[to] is .Some(_) { "x" } else { "" }
     "$letter$origin$capture$target$check"
+}
+
+/// Reads the SAN of a legal move, also with a missing or wrong `+` or `#`, a missing `x` or `=`,
+/// an unnecessary origin (`Ngf3`) or castling with zeros. Fails if the text fits several moves.
+pub fn Position.from_san(position: Position, text: str) -> Move fails { InvalidNotation } {
+    let end = if text.ends_with("+") || text.ends_with("#") { text.len() - 1 } else { text.len() }
+    let found: Option<Move> = .None
+    for move_ in position.legal_moves() {
+        if !fits_san(position, move_, text[0..end]) { continue }
+        if found is .Some(_) { fail InvalidNotation {} }
+        found = .Some(move_)
+    }
+    found ?? fail InvalidNotation {}
+}
+
+/// Compares `text`, which has no `+` or `#`, with every accepted spelling of a legal move.
+priv fn fits_san(position: Position, move_: Move, text: str) -> bool {
+    let Move { from, to, promotion } = move_
+    let .Some(piece) = position.board[from] else { return false }
+    if piece.piece_type == .King && from.file() == 4 {
+        if to.file() == 6 { return text == "O-O" || text == "0-0" }
+        if to.file() == 2 { return text == "O-O-O" || text == "0-0-0" }
+    }
+    let target = to.name()
+    if !text.contains(target) { return false } // rules out most moves cheaply
+
+    let is_pawn = piece.piece_type == .Pawn
+    // En passant captures on an empty square.
+    let is_capture = position.board[to] is .Some(_) || is_pawn && from.file() != to.file()
+    let name = from.name()
+    let file = name[0..1].clone()
+    let letter = if is_pawn { "" } else { piece.piece_type.letter() }
+    let origins: Vec<str> = if !is_pawn { ["", file, name[1..2].clone(), name] } else if is_capture { [file] } else { [""] }
+    let captures: Vec<str> = if is_capture { ["x", ""] } else { [""] }
+    let choices: Vec<str> = if promotion is .Some(piece_type) { ["=${piece_type.letter()}", piece_type.letter()] } else { [""] }
+    for origin in origins {
+        for capture in captures {
+            for choice in choices {
+                if text == "$letter$origin$capture$target$choice" { return true }
+            }
+        }
+    }
+    false
 }
 
 /// The origin's file, rank or both, if other pieces of the same type can reach the target.
@@ -780,8 +808,8 @@ priv fn san_origin(position: Position, moves: Vec<Move>, move_: Move) -> str {
         if other.from.file() == move_.from.file() { shares_file = true }
         if other.from.rank() == move_.from.rank() { shares_rank = true }
     }
-    let name = move_.from.name()
     if !is_ambiguous { return "" }
+    let name = move_.from.name()
     if !shares_file { return name[0..1].clone() }
     if !shares_rank { return name[1..2].clone() }
     name
