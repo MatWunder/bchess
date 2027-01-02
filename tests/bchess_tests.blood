@@ -9,9 +9,23 @@ const POSITION_4: str = "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w
 const POSITION_5: str = "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8"
 const POSITION_6: str = "r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10"
 
+// Pieces and squares
+
 test "opposite color" {
     assert bchess.Color.White.opposite() == .Black
     assert bchess.Color.Black.opposite() == .White
+}
+
+test "piece letters" {
+    let types: Vec<bchess.PieceType> = [.Pawn, .Knight, .Bishop, .Rook, .Queen, .King]
+    let white = ""
+    let black = ""
+    for piece_type in types {
+        white.push(bchess.Piece { color: .White, piece_type }.letter())
+        black.push(bchess.Piece { color: .Black, piece_type }.letter())
+    }
+    assert white == "PNBRQK"
+    assert black == "pnbrqk"
 }
 
 test "squares count along ranks from a1 to h8" {
@@ -37,6 +51,8 @@ test "optional squares compare by value" {
     assert e3 != d3
     assert e3 != .None
 }
+
+// FEN
 
 fn round_trips(fen: str) -> bool {
     (try bchess.Position.from_fen(fen)) is .Ok(position) && position.to_fen() == fen
@@ -240,6 +256,8 @@ test "FEN with malformed counters" {
     }
     assert is_rejected("4k3/8/8/8/8/8/8/4K3 w - - 0 0", .FullmoveNumber)
 }
+
+// Moves
 
 fn uci(text: str) -> bchess.Move fails { bchess.InvalidNotation } { bchess.Move.from_uci(text)? }
 
@@ -680,18 +698,6 @@ fn san(fen: str, move_: str) -> str fails { bchess.FenError, bchess.IllegalMove,
     bchess.Position.from_fen(fen)?.to_san(uci(move_)?)?
 }
 
-test "piece letters" {
-    let types: Vec<bchess.PieceType> = [.Pawn, .Knight, .Bishop, .Rook, .Queen, .King]
-    let white = ""
-    let black = ""
-    for piece_type in types {
-        white.push(bchess.Piece { color: .White, piece_type }.letter())
-        black.push(bchess.Piece { color: .Black, piece_type }.letter())
-    }
-    assert white == "PNBRQK"
-    assert black == "pnbrqk"
-}
-
 test "square names" {
     for i in 0..64 {
         let square = bchess.Square(i.to_u8())
@@ -1029,7 +1035,10 @@ test "invalid PGN names the line" {
     assert invalid_line("1. e4\n(1. d4 (1. c4)\n*") == 2 // where the variation opens
     assert invalid_line("1. e4\ne5) *") == 2
     assert invalid_line("\n[FEN \"nonsense\"] *") == 2
-    for text in ["[", "[]", "[A]", "[A \"", "[A \"b", "[A \"b\\", "[A \"b\"", "[A \"b\n\"]", "[A b]", "é", "1. e4 ]", "1. e4 }", "1. --", "1-1"] {
+    for text in [
+        "[", "[]", "[A]", "[A \"", "[A \"b", "[A \"b\\", "[A \"b\"", "[A \"b\n\"]", "[A b]",
+        "é", "1. e4 ]", "1. e4 }", "1. --", "1-1",
+    ] {
         assert invalid_line(text) == 1
     }
 }

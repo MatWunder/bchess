@@ -32,6 +32,23 @@ pub struct Piece {
     pub piece_type: PieceType
 }
 
+priv fn PieceType.letter(piece_type: PieceType) -> str {
+    match piece_type {
+        .Pawn => "P",
+        .Knight => "N",
+        .Bishop => "B",
+        .Rook => "R",
+        .Queen => "Q",
+        .King => "K",
+    }
+}
+
+/// The letter used in FEN: uppercase for White, lowercase for Black.
+pub fn Piece.letter(piece: Piece) -> str {
+    let letter = piece.piece_type.letter()
+    if piece.color == .White { letter } else { std.text.ascii_lower_str(letter) }
+}
+
 // Squares and moves
 
 /// a1 = 0, b1 = 1, up to h8 = 63.
@@ -221,7 +238,7 @@ pub struct IllegalMove {}
 /// Whether the side to move is in check.
 pub fn Position.in_check(position: Position) -> bool { is_king_attacked(position.board, position.side_to_move) }
 
-/// Tries every pseudo-legal move and keeps those that leave the king safe.
+/// All legal moves of the side to move, in no particular order.
 pub fn Position.legal_moves(position: Position) -> Vec<Move> {
     let moves: Vec<Move> = Vec.with_capacity(64) // enough for most positions
     // Finding the king once, not after every move, makes perft over twice as fast.
@@ -405,7 +422,7 @@ priv fn add_pawn_move(mut moves: Vec<Move>, from: Square, to: Square) {
 
 // Games
 
-/// The current position and all earlier ones, for repetition and `unmake`.
+/// The moves played and every position so far, for repetition and `unmake`.
 pub struct Game {
     priv positions: Vec<Position>
     priv moves: Vec<Move>
@@ -639,23 +656,6 @@ priv fn piece_from_letter(letter: u8) -> Option<Piece> {
     .Some(Piece { color: if letter == lower { .Black } else { .White }, piece_type })
 }
 
-priv fn PieceType.letter(piece_type: PieceType) -> str {
-    match piece_type {
-        .Pawn => "P",
-        .Knight => "N",
-        .Bishop => "B",
-        .Rook => "R",
-        .Queen => "Q",
-        .King => "K",
-    }
-}
-
-/// The letter used in FEN: uppercase for White, lowercase for Black.
-pub fn Piece.letter(piece: Piece) -> str {
-    let letter = piece.piece_type.letter()
-    if piece.color == .White { letter } else { std.text.ascii_lower_str(letter) }
-}
-
 priv fn parse_castling_rights(text: str, board: [Option<Piece>; 64]) -> CastlingRights fails { FenError } {
     let rights = CastlingRights {
         white_kingside: text.contains("K"),
@@ -883,7 +883,7 @@ pub struct InvalidPgn {
     pub line: u64
 }
 
-/// Reads all games. Skips comments, variations and marks such as `!?` or `$1`.
+/// Reads all games, or fails at the first invalid one. Skips comments, variations and marks such as `!?`.
 pub fn Pgn.from_text(text: str) -> Vec<Pgn> fails { InvalidPgn } {
     let games: Vec<Pgn> = []
     let at: u64 = if text.starts_with("\u{feff}") { 3 } else { 0 } // byte order mark
