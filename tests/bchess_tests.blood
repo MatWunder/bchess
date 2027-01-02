@@ -680,6 +680,18 @@ fn san(fen: str, move_: str) -> str fails { bchess.FenError, bchess.IllegalMove,
     bchess.Position.from_fen(fen)?.to_san(uci(move_)?)?
 }
 
+test "piece letters" {
+    let types: Vec<bchess.PieceType> = [.Pawn, .Knight, .Bishop, .Rook, .Queen, .King]
+    let white = ""
+    let black = ""
+    for piece_type in types {
+        white.push(bchess.Piece { color: .White, piece_type }.letter())
+        black.push(bchess.Piece { color: .Black, piece_type }.letter())
+    }
+    assert white == "PNBRQK"
+    assert black == "pnbrqk"
+}
+
 test "square names" {
     for i in 0..64 {
         let square = bchess.Square(i.to_u8())
@@ -926,6 +938,13 @@ test "PGN fields" {
     assert games[0].start == bchess.Position.initial()
     assert games[0].moves.len() == 33
     assert games[0].result == .WhiteWins
+}
+
+test "PGN results as text" {
+    let results: Vec<bchess.PgnResult> = [.WhiteWins, .BlackWins, .Draw, .Unfinished]
+    let texts: Vec<str> = []
+    for result in results { texts.push(result.to_text()) }
+    assert texts == ["1-0", "0-1", "1/2-1/2", "*"]
 }
 
 test "PGN tags are found by name" {

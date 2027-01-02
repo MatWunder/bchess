@@ -615,7 +615,7 @@ priv fn board_text(board: [Option<Piece>; 64]) -> str {
             if board[(7 - row) * 8 + file] is .Some(piece) {
                 if empty > 0 { text.push("$empty") }
                 empty = 0
-                text.push(piece_letter(piece))
+                text.push(piece.letter())
             } else {
                 empty += 1
             }
@@ -650,7 +650,8 @@ priv fn PieceType.letter(piece_type: PieceType) -> str {
     }
 }
 
-priv fn piece_letter(piece: Piece) -> str {
+/// The letter used in FEN: uppercase for White, lowercase for Black.
+pub fn Piece.letter(piece: Piece) -> str {
     let letter = piece.piece_type.letter()
     if piece.color == .White { letter } else { std.text.ascii_lower_str(letter) }
 }
@@ -847,7 +848,8 @@ pub enum PgnResult {
     Unfinished
 }
 
-priv fn PgnResult.text(result: PgnResult) -> str {
+/// `1-0`, `0-1`, `1/2-1/2` or `*`.
+pub fn PgnResult.to_text(result: PgnResult) -> str {
     match result {
         .WhiteWins => "1-0",
         .BlackWins => "0-1",
@@ -1018,7 +1020,7 @@ pub fn Pgn.to_text(pgn: Pgn) -> str fails { IllegalMove } {
     let standard: Vec<str> = ["Event", "Site", "Date", "Round", "White", "Black", "Result", "SetUp", "FEN"]
     for name in standard {
         let value = match name {
-            "Result" => pgn.result.text(),
+            "Result" => pgn.result.to_text(),
             "SetUp" | "FEN" if is_initial => continue,
             "SetUp" => "1",
             "FEN" => pgn.start.to_fen(),
@@ -1041,7 +1043,7 @@ pub fn Pgn.to_text(pgn: Pgn) -> str fails { IllegalMove } {
         words.push(position.to_san(move_)?)
         position.make_unchecked(move_)
     }
-    words.push(pgn.result.text())
+    words.push(pgn.result.to_text())
 
     // Lines stay below 80 characters.
     let width: u64 = 80
