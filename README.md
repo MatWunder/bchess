@@ -47,7 +47,7 @@ Use `Position` for a single position, `Game` to also take moves back and detect 
 - **Insufficient material** does not cover blocked positions where neither side can ever win.
 - **FEN** parsing is strict: all six fields, single spaces, castling rights in the order `KQkq`. The en passant square is kept only if the capture is legal.
 - **SAN** is written exactly but read with common variants: a missing or wrong `+` or `#`, an unnecessary origin (`Ngf3`), a missing `x` or `=` and castling with zeros. Text that fits more than one legal move is rejected.
-- **PGN** reading keeps the tags, moves and result of every game. It skips comments, variations and marks such as `!?`, so writing a game back loses them. One invalid game rejects the whole text and the error names the line.
+- **PGN** reading keeps the tags, moves and result of every game. It skips comments, variations and marks such as `!?`, so writing a game back loses them. One invalid game rejects the whole text and the error names the line. Text must be UTF-8, so convert older files first, which are often Latin-1.
 
 ## Tested
 
