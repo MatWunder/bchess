@@ -684,6 +684,12 @@ test "the 50-move rule can be claimed, the 75-move rule ends the game" {
     assert is_over(mut seventy_five, uci("e8e7")?)
 }
 
+test "fivefold repetition is reported before the 75-move rule" {
+    let round = "g1f3 g8f6 f3g1 f6g8"
+    let fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 134 80"
+    assert game(fen, "$round $round $round $round")?.result() == .Draw(.FivefoldRepetition)
+}
+
 test "insufficient material is reported before the 75-move rule" {
     assert result("4k3/8/8/8/8/8/8/4K3 w - - 150 99")? == .Draw(.InsufficientMaterial)
 }
@@ -916,6 +922,18 @@ test "a blank line follows a PGN game, so that another can follow" {
     assert pgn(INITIAL, "e2e4", .Draw)?.to_text()?.ends_with("\n\n1. e4 1/2-1/2\n\n")
 }
 
+test "PGN move lines are filled up to 79 characters" {
+    // From move 3, some words would end exactly at column 79 or 80.
+    let moves = std.text.repeat("g1f3 g8f6 f3g1 f6g8 ", 30)
+    let text = pgn("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 3", moves.trim().clone(), .Draw)?.to_text()?
+    let lines = text[text.find("3. ")?..text.len()].trim().split("\n")
+    for i in 0..lines.len() {
+        assert lines[i].len() <= 79
+        // The next word did not fit anymore.
+        if i > 0 { assert lines[i - 1].len() + 1 + lines[i].split(" ")[0].len() > 79 }
+    }
+}
+
 test "a PGN tag value cannot add a line" {
     let text = bchess.Pgn.from_text("[White \"x\r1. a4\"] 1. e4 *")?[0].to_text()?
     assert text.contains("[White \"x 1. a4\"]\n")
@@ -1000,6 +1018,7 @@ test "PGN comments, variations, marks and odd spacing are skipped" {
         "1. e4 {[a] (b; \"1-0} e5 ; 2. d4 {\n2. Nf3",
         "1. e4 (1. d4 d5 (1... Nf6 {)} 2. c4) 2. c4 1-0) e5 2. Nf3",
         "1. e4{x}e5(1... c5)2. Nf3",
+        "1. e4 (1. d4 ; d5)\n) e5 2. Nf3",
         "\n% 1. d4 {\r\n1. e4\te5\r\n\r\n2. Nf3",
         "\u{feff}1. e4 e5 2. Nf3",
     ] {
@@ -1011,6 +1030,15 @@ test "PGN tags are unescaped" {
     let tags = bchess.Pgn.from_text("[ A  \"x \\\"y\\\" \\\\ C:\\games ]é\" ]\n[B\"\"] *")?[0].tags.clone()
     assert tags == [("A", "x \"y\" \\ C:\\games ]é"), ("B", "")]
     assert bchess.Pgn.from_text("[A \"1\"] [B \"2\"] [B \"3\"] *")?[0].tags.len() == 3 // a repeated tag stays in its game
+}
+
+test "a PGN can end without a result" {
+    for text in ["1. e4 e5", "1. e4 e5 {good}", "[Result \"unknown\"] 1. e4 e5"] {
+        let games = bchess.Pgn.from_text(text)?
+        assert games.len() == 1 && games[0].moves.len() == 2 && games[0].result == .Unfinished
+    }
+    let games = bchess.Pgn.from_text("[White \"A\"]")?
+    assert games.len() == 1 && games[0].tags == [("White", "A")]
 }
 
 test "several PGN games in one text" {
@@ -1039,11 +1067,18 @@ test "PGN games can go on after an automatic draw" {
     assert bchess.Pgn.from_text("[FEN \"4k3/8/8/8/8/8/8/4K3 w - - 0 1\"] 1. Ke2 Ke7 2. Kd1 1/2-1/2")?[0].moves.len() == 3
 }
 
+test "`FEN` and `SetUp` are not PGN tags" {
+    let game = bchess.Pgn.from_text("[SetUp \"1\"] [FEN \"4k3/8/8/8/8/8/8/4K3 b - - 0 1\"] *")?[0]
+    assert game.tags.is_empty()
+    assert game.start.to_fen() == "4k3/8/8/8/8/8/8/4K3 b - - 0 1"
+}
+
 test "invalid PGN names the line" {
     assert invalid_line("1. e4 e5\n2. Nf3 Nf6\n3. Ke3 *") == 3
     assert invalid_line("[White \"A\"]\n\n1. e4 *\n\n1. e5 *") == 5
     assert invalid_line("1. e4\n{never\nclosed") == 2
     assert invalid_line("1. e4\n(1. d4 (1. c4)\n*") == 2 // where the variation opens
+    assert invalid_line("1. e4\n(1. d4\n(1. c4)\n*") == 2
     assert invalid_line("1. e4\ne5) *") == 2
     assert invalid_line("\n[FEN \"nonsense\"] *") == 2
     for text in [
