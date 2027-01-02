@@ -872,6 +872,7 @@ const OPERA_GAME: str = """
 Nc3 c6 9. Bg5 b5 10. Nxb5 cxb5 11. Bxb5+ Nbd7 12. O-O-O Rd8 13. Rxd7 Rxd7 14.
 Rd1 Qe6 15. Bxd7+ Nxd7 16. Qb8+ Nxb8 17. Rd8# 1-0
 
+
 """
 
 /// A PGN without tags.
@@ -901,6 +902,7 @@ test "a played game can be written as PGN" {
 
 1. f3 e5 2. g4 Qh4# 0-1
 
+
 """
 }
 
@@ -908,6 +910,10 @@ test "PGN of a game from another position" {
     let fen = "4k3/8/8/8/8/8/4P3/4K3 b - - 0 30"
     let text = pgn(fen, "e8e7 e2e4", .Draw)?.to_text()?
     assert text.contains("[Result \"1/2-1/2\"]\n[SetUp \"1\"]\n[FEN \"$fen\"]\n\n30... Ke7 31. e4 1/2-1/2\n")
+}
+
+test "a blank line follows a PGN game, so that another can follow" {
+    assert pgn(INITIAL, "e2e4", .Draw)?.to_text()?.ends_with("\n\n1. e4 1/2-1/2\n\n")
 }
 
 test "PGN of an illegal move fails" {

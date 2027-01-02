@@ -1058,7 +1058,7 @@ pub fn Pgn.to_text(pgn: Pgn) -> str fails { IllegalMove } {
         text.push(word)
         width += word.len()
     }
-    text.push("\n")
+    text.push("\n\n") // the blank line lets another game follow
     text
 }
 
