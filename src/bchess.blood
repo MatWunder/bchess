@@ -1062,8 +1062,8 @@ pub fn Pgn.to_text(pgn: Pgn) -> str fails { IllegalMove } {
     text
 }
 
-/// A value cannot contain a line break, so it becomes a space.
+/// Line breaks become spaces. Otherwise a value could add moves to the game.
 priv fn push_tag(mut text: str, name: str, value: str) {
-    let escaped = value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ")
+    let escaped = value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ").replace("\r", " ")
     text.push("[$name \"$escaped\"]\n")
 }
