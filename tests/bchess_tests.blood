@@ -731,6 +731,10 @@ test "UCI moves" {
     }
 }
 
+test "moves are printed as UCI" {
+    assert "${uci("e2e4")?} ${uci("a7a8q")?}" == "e2e4 a7a8q"
+}
+
 test "SAN of plain moves and captures" {
     let fen = "rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2"
     assert san(fen, "g1f3")? == "Nf3"
@@ -1087,6 +1091,10 @@ test "invalid PGN names the line" {
     ] {
         assert invalid_line(text) == 1
     }
+}
+
+test "invalid PGN can be printed" {
+    assert "${bchess.InvalidPgn { line: 3 }}" == "InvalidPgn { line: 3 }"
 }
 
 test "a damaged PGN never traps" {

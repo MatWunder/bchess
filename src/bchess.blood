@@ -741,6 +741,11 @@ pub fn Move.to_uci(move_: Move) -> str {
     "${move_.from.name()}${move_.to.name()}$promotion"
 }
 
+// Prints a move as UCI. A derived `Show` would print square numbers.
+impl Show for Move {
+    fn show(move_: Move, mut text: str) { text.push(move_.to_uci()) }
+}
+
 /// Writes a legal move in SAN, such as `Nbxd7+` or `e8=Q#`.
 pub fn Position.to_san(position: Position, move_: Move) -> str fails { IllegalMove } {
     let moves = position.legal_moves()
@@ -878,7 +883,7 @@ pub struct Pgn {
 }
 
 /// The text is not valid PGN, or has an illegal move, on this line.
-@derive(Copy)
+@derive(Copy, Show)
 pub struct InvalidPgn {
     pub line: u64
 }
