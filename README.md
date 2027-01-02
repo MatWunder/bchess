@@ -8,7 +8,7 @@ A dependency-free chess library for [Blood](https://github.com/anomalyco/blood):
 ## Install
 
 ```sh
-blood pkg add github:MatWunder/bchess@v0.2.1
+blood pkg add github:MatWunder/bchess@v0.2.2
 ```
 
 **Made for Blood 0.0.30. Blood is pre-alpha, so other versions may not work and the API may still change.**
