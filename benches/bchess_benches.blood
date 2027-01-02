@@ -1,4 +1,4 @@
-// Run with `blood bench`. Every benchmark uses Kiwipete, a busy middlegame position.
+// Run with `blood bench`. Kiwipete is a busy middlegame position.
 namespace benches
 
 const KIWIPETE: str = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1"
