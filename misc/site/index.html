@@ -19,7 +19,7 @@ h1 svg { display: block; height: 3.5rem; max-width: 100%; fill: var(--red); }
 h2 { font-size: 1.2rem; font-weight: 500; line-height: 1.3; text-transform: uppercase; }
 h3 { font-size: 1.05rem; scroll-margin-top: 1rem; }
 h3 small { color: var(--muted); font-weight: 400; }
-mark { padding: 0 .5ch; background: var(--red); color: var(--back); font-weight: 700; text-transform: uppercase; }
+mark { padding: 0 .5ch; background: var(--red); color: #fff; font-weight: 700; text-transform: uppercase; }
 code { font: inherit; color: var(--text); }
 pre { padding: 1.1rem 1.3rem; overflow-x: auto; background: var(--panel); font: inherit; font-size: .875rem; }
 header > * + * { margin-top: 1.5rem; }
@@ -30,6 +30,7 @@ h2 + p { margin-top: .6rem; }
 section > :last-child > * + * { margin-top: 1rem; }
 section > :last-child > * + h3 { margin-top: 3rem; }
 img { display: block; width: 100%; max-width: 50rem; height: auto; }
+summary { color: var(--muted); cursor: pointer; }
 nav { display: flex; flex-direction: column; align-items: start; margin-top: 1rem; }
 dt { padding-left: 2ch; text-indent: -2ch; overflow-wrap: anywhere; color: var(--muted); }
 dt code { color: inherit; }
@@ -60,7 +61,10 @@ footer { margin-top: var(--gap); }
       <h2>In action</h2>
       <p>The positions, move notation and checkmate come from bchess. The visuals do not.</p>
     </div>
-    <div><img src="readme.gif" width="1520" height="960" alt="The Opera Game, Morphy, Paris 1858, played move by move to checkmate"></div>
+    <details open>
+      <summary>Show or hide the animation</summary>
+      <img src="readme.gif" width="1520" height="960" alt="The Opera Game, Morphy, Paris 1858, played move by move to checkmate">
+    </details>
   </section>
   <section>
     <div>
