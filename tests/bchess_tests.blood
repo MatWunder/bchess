@@ -916,6 +916,11 @@ test "a blank line follows a PGN game, so that another can follow" {
     assert pgn(INITIAL, "e2e4", .Draw)?.to_text()?.ends_with("\n\n1. e4 1/2-1/2\n\n")
 }
 
+test "a PGN tag value cannot add a line" {
+    let text = bchess.Pgn.from_text("[White \"x\r1. a4\"] 1. e4 *")?[0].to_text()?
+    assert text.contains("[White \"x 1. a4\"]\n")
+}
+
 test "PGN of an illegal move fails" {
     let pgn = pgn(INITIAL, "e2e4 e2e4", .Unfinished)?
     assert (try pgn.to_text()).is_err()
