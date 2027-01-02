@@ -19,7 +19,7 @@ def blood(*args):
 
 
 def rich(text):
-    """Escapes text and turns Markdown `code` and **bold** into HTML."""
+    """Escapes text, turns Markdown `code` into HTML and drops the `**` of bold text."""
     text = re.sub(r"`([^`]+)`", r"<code>\1</code>", html.escape(text))
     return text.replace("**", "")
 
